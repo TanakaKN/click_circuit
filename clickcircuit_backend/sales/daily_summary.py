@@ -1,0 +1,152 @@
+
+from decimal import Decimal
+
+from django.db.models import Count, F, Q, Sum
+from django.utils import timezone
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from creditors.models import CreditorPayment
+from shops.models import Branch, BranchStaffAssignment, Shop
+from .models import CashOutCategory
+
+from .models import CashOutEntry, Sale, SaleItem
+
+
+class DailySalesSummaryView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        role = str(getattr(user, "role", "")).lower()
+
+        if role not in (
+            "shopowner",
+            "branchmanager",
+            "teller",
+        ):
+            return Response(
+                {"detail": "Access denied."},
+                status=403,
+            )
+
+        branch = None
+        branch_id = request.query_params.get("branch_id")
+
+        if role in ("branchmanager", "teller"):
+            assignment = (
+                BranchStaffAssignment.objects
+                .select_related("branch", "branch__shop")
+                .filter(
+                    user=user,
+                    status=BranchStaffAssignment.Status.ACTIVE,
+                    branch__status=Branch.Status.ACTIVE,
+                    branch__shop__status=Shop.Status.ACTIVE,
+                )
+                .first()
+            )
+            if assignment is None:
+                return Response({"detail": "No active assigned branch found."}, status=403)
+            branch = assignment.branch
+            shop = branch.shop
+            if branch_id and str(branch.id) != str(branch_id):
+                return Response({"detail": "You cannot view another branch's finances."}, status=403)
+            sales = Sale.objects.filter(branch=branch, status=Sale.Status.COMPLETED)
+        else:
+            shops = user.owned_shops.filter(status=Shop.Status.ACTIVE)
+            if shops.count() != 1:
+                return Response(
+                    {"detail": "Your account must have exactly one active shop."},
+                    status=403,
+                )
+            shop = shops.first()
+            sales = Sale.objects.filter(shop=shop, status=Sale.Status.COMPLETED)
+            if branch_id:
+                if not Branch.objects.filter(shop=shop, id=branch_id).exists():
+                    return Response({"detail": "The selected branch does not belong to your shop."}, status=400)
+                sales = sales.filter(branch_id=branch_id)
+
+        today = timezone.localdate()
+
+        today_sales = sales.filter(
+            occurred_at__date=today,
+        )
+
+        summary = today_sales.aggregate(
+            total_sales=Sum("total"),
+            transaction_count=Count("id"),
+        )
+
+        total_sales = (
+            summary["total_sales"] or Decimal("0.00")
+        )
+
+        cash_outs = CashOutEntry.objects.filter(
+            shop=shop,
+            occurred_at__date=today,
+        )
+        if role in ("branchmanager", "teller"):
+            cash_outs = cash_outs.filter(branch=branch)
+        elif branch_id:
+            cash_outs = cash_outs.filter(branch_id=branch_id)
+        expense_total = cash_outs.filter(
+            kind=CashOutCategory.Kind.EXPENSE,
+        ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+        drawing_total = cash_outs.filter(
+            kind=CashOutCategory.Kind.DRAWING,
+        ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+        cash_sales = today_sales.filter(
+            payment_method=Sale.PaymentMethod.CASH,
+        ).aggregate(total=Sum("total"))["total"] or Decimal("0.00")
+        repayments = CreditorPayment.objects.filter(
+            occurred_at__date=today,
+            creditor__shop=shop,
+        )
+        if role in ("branchmanager", "teller"):
+            repayments = repayments.filter(branch=branch)
+        elif branch_id:
+            repayments = repayments.filter(branch_id=branch_id)
+        repayment_total = repayments.aggregate(
+            total=Sum("amount"),
+        )["total"] or Decimal("0.00")
+
+        items = SaleItem.objects.filter(sale__in=today_sales)
+        item_totals = items.aggregate(
+            item_count=Count("id"),
+            missing_cost_count=Count("id", filter=Q(cost_price__isnull=True)),
+            cost_total=Sum(F("cost_price") * F("quantity")),
+        )
+        # No sales means no cost of goods sold. Missing cost snapshots,
+        # however, must never be treated as zero.
+        costs_complete = item_totals["missing_cost_count"] == 0
+        cost_total = item_totals["cost_total"] or Decimal("0.00")
+        gross_profit = (
+            (total_sales - cost_total).quantize(Decimal("0.01"))
+            if costs_complete
+            else None
+        )
+        net_profit = (
+            (total_sales - cost_total - expense_total).quantize(Decimal("0.01"))
+            if costs_complete
+            else None
+        )
+
+        return Response(
+            {
+                "date": today.isoformat(),
+                "total_sales": str(total_sales),
+                "transaction_count": summary["transaction_count"],
+                "expense_total": str(expense_total),
+                "drawing_total": str(drawing_total),
+                "cash_sales_total": str(cash_sales),
+                "creditor_repayments": str(repayment_total),
+                "cash_balance_change": str(
+                    cash_sales + repayment_total - expense_total - drawing_total
+                ),
+                "gross_profit": str(gross_profit) if gross_profit is not None else None,
+                "net_profit": str(net_profit) if net_profit is not None else None,
+                "profit_data_complete": costs_complete,
+                "currency": "USD",
+            }
+        )

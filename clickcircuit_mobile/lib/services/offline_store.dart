@@ -1,0 +1,173 @@
+import 'dart:convert';
+
+import 'package:isar_community/isar.dart';
+import 'package:path_provider/path_provider.dart';
+
+part 'offline_store.g.dart';
+
+@collection
+class OfflineSnapshot {
+  Id id = Isar.autoIncrement;
+
+  @Index(unique: true, replace: true)
+  late String key;
+
+  late String payloadJson;
+  DateTime updatedAt = DateTime.now();
+}
+
+@collection
+class OfflineUser {
+  Id id = Isar.autoIncrement;
+
+  @Index(unique: true, replace: true)
+  late String username;
+
+  late String role;
+  String branchId = '';
+  String branchName = '';
+  String shopId = '';
+  late String passwordVerifier;
+  DateTime lastServerValidation = DateTime.now();
+  bool active = true;
+}
+
+@collection
+class OfflineEvent {
+  Id id = Isar.autoIncrement;
+
+  @Index(unique: true, replace: true)
+  late String eventId;
+
+  late String eventType;
+  late String actorUsername;
+  late String payloadJson;
+  String status = 'pending';
+  int attempts = 0;
+  String lastError = '';
+  DateTime createdAt = DateTime.now();
+}
+
+class OfflineStore {
+  OfflineStore._();
+
+  static Isar? _instance;
+  static Future<Isar>? _opening;
+
+  static Future<Isar> get database async {
+    if (_instance != null) return _instance!;
+    return _opening ??= _open();
+  }
+
+  static Future<Isar> _open() async {
+    final directory = await getApplicationDocumentsDirectory();
+    final database = await Isar.open(
+      [OfflineSnapshotSchema, OfflineUserSchema, OfflineEventSchema],
+      directory: directory.path,
+      name: 'clickcircuit_offline',
+    );
+    _instance = database;
+    return database;
+  }
+
+  static Future<void> saveSnapshot(
+    String key,
+    Map<String, dynamic> payload,
+  ) async {
+    final isar = await database;
+    final snapshot = OfflineSnapshot()
+      ..key = key
+      ..payloadJson = jsonEncode(payload)
+      ..updatedAt = DateTime.now();
+    await isar.writeTxn(() => isar.offlineSnapshots.put(snapshot));
+  }
+
+  static Future<Map<String, dynamic>?> readSnapshot(String key) async {
+    final isar = await database;
+    final snapshot = await isar.offlineSnapshots
+        .where()
+        .keyEqualTo(key)
+        .findFirst();
+    if (snapshot == null) return null;
+    final decoded = jsonDecode(snapshot.payloadJson);
+    if (decoded is! Map) return null;
+    return decoded.map((key, value) => MapEntry(key.toString(), value));
+  }
+
+  static Future<void> decrementCachedStock({
+    required String branchId,
+    required Map<String, int> quantities,
+  }) async {
+    final snapshot = await readSnapshot('catalogue:$branchId');
+    if (snapshot == null) return;
+    final stockResponse = snapshot['stock'];
+    if (stockResponse is! Map) return;
+    final stock = Map<String, dynamic>.from(stockResponse);
+    final rawRows = stock['results'] ?? stock['stock'] ?? stock['data'];
+    if (rawRows is! List) return;
+
+    String id(dynamic value) {
+      if (value is Map) return (value['id'] ?? '').toString();
+      return value?.toString() ?? '';
+    }
+
+    for (final rawRow in rawRows) {
+      if (rawRow is! Map) continue;
+      final row = Map<String, dynamic>.from(rawRow);
+      final rowBranchId = id(row['branch_id'] ?? row['branch']);
+      final productId = id(row['product_id'] ?? row['product']);
+      final sold = quantities[productId];
+      if (rowBranchId != branchId || sold == null) continue;
+      final current = double.tryParse(row['quantity']?.toString() ?? '') ?? 0;
+      row['quantity'] = (current - sold).toStringAsFixed(3);
+      rawRows[rawRows.indexOf(rawRow)] = row;
+    }
+    stock['results'] = rawRows;
+    snapshot['stock'] = stock;
+    await saveSnapshot('catalogue:$branchId', snapshot);
+  }
+
+  static Future<void> saveUser(OfflineUser user) async {
+    final isar = await database;
+    await isar.writeTxn(() => isar.offlineUsers.put(user));
+  }
+
+  static Future<OfflineUser?> readUser(String username) async {
+    final isar = await database;
+    return isar.offlineUsers.where().usernameEqualTo(username).findFirst();
+  }
+
+  static Future<void> saveEvent(OfflineEvent event) async {
+    final isar = await database;
+    await isar.writeTxn(() => isar.offlineEvents.put(event));
+  }
+
+  static Future<List<OfflineEvent>> pendingEvents() async {
+    final isar = await database;
+    return isar.offlineEvents
+      .filter()
+        .statusEqualTo('pending')
+        .sortByCreatedAt()
+        .findAll();
+  }
+
+  static Future<int> pendingEventCount() async {
+    final isar = await database;
+    return isar.offlineEvents.filter().statusEqualTo('pending').count();
+  }
+
+  static Future<void> markEventSynced(OfflineEvent event) async {
+    final isar = await database;
+    await isar.writeTxn(() => isar.offlineEvents.delete(event.id));
+  }
+
+  static Future<void> markEventFailed(
+    OfflineEvent event,
+    Object error,
+  ) async {
+    final isar = await database;
+    event.attempts++;
+    event.lastError = error.toString();
+    await isar.writeTxn(() => isar.offlineEvents.put(event));
+  }
+}

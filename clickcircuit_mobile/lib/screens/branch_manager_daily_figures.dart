@@ -1,0 +1,324 @@
+
+import 'package:flutter/material.dart';
+
+import '../services/creditors_api.dart';
+import '../services/daily_summary_api.dart';
+import '../services/daily_repayments_api.dart';
+
+class BranchManagerDailyFigures extends StatefulWidget {
+  final String token;
+  final String branchId;
+  final VoidCallback? onSalesTap;
+
+  const BranchManagerDailyFigures({
+    super.key,
+    required this.token,
+    required this.branchId,
+    this.onSalesTap,
+  });
+
+  @override
+  State<BranchManagerDailyFigures> createState() =>
+      _BranchManagerDailyFiguresState();
+}
+
+class _BranchManagerDailyFiguresState
+    extends State<BranchManagerDailyFigures> {
+  bool _loading = true;
+
+  String? _salesError;
+  String? _repaymentsError;
+
+  Map<String, dynamic>? _sales;
+  Map<String, dynamic>? _repayments;
+  double? _creditorBalance;
+  String? _creditorError;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(
+    covariant BranchManagerDailyFigures oldWidget,
+  ) {
+    super.didUpdateWidget(oldWidget);
+
+    if (oldWidget.token != widget.token ||
+        oldWidget.branchId != widget.branchId) {
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _salesError = null;
+      _repaymentsError = null;
+    });
+
+    final results = await Future.wait([
+      _loadSales(),
+      _loadRepayments(),
+      _loadCreditors(),
+    ]);
+
+    if (!mounted) return;
+
+    setState(() {
+      _sales = results[0].data;
+      _salesError = results[0].error;
+      _repayments = results[1].data;
+      _repaymentsError = results[1].error;
+      _creditorBalance = double.tryParse(
+        results[2].data?['net_balance']?.toString() ?? '',
+      );
+      _creditorError = results[2].error;
+      _loading = false;
+    });
+  }
+
+  Future<_SummaryResult> _loadSales() async {
+    try {
+      final data = await DailySummaryApi.getSalesSummary(
+        token: widget.token,
+        branchId: widget.branchId,
+      );
+
+      return _SummaryResult(data: data);
+    } catch (error) {
+      return _SummaryResult(error: error.toString());
+    }
+  }
+
+  Future<_SummaryResult> _loadRepayments() async {
+    try {
+      final data = await DailyRepaymentsApi.getSummary(
+        token: widget.token,
+        branchId: widget.branchId,
+      );
+
+      return _SummaryResult(data: data);
+    } catch (error) {
+      return _SummaryResult(error: error.toString());
+    }
+  }
+
+  Future<_SummaryResult> _loadCreditors() async {
+    try {
+      final result = await CreditorsApi.getCreditors(
+        token: widget.token,
+      );
+      final creditors = result['creditors'];
+      if (creditors is! List) {
+        throw const FormatException('Invalid creditor list response.');
+      }
+
+      final netBalance = creditors.whereType<Map>().fold<double>(
+        0,
+        (total, creditor) =>
+            total +
+            (double.tryParse(
+                  creditor['outstanding_balance']?.toString() ?? '',
+                ) ??
+                0),
+      );
+
+      return _SummaryResult(data: {'net_balance': netBalance});
+    } catch (error) {
+      return _SummaryResult(error: error.toString());
+    }
+  }
+
+  Widget _summaryCard({
+    required String title,
+    required IconData icon,
+    required String amount,
+    required String subtitle,
+    String? error,
+    VoidCallback? onTap,
+    Color? amountColor,
+  }) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            if (_loading)
+              const LinearProgressIndicator()
+            else if (error != null)
+              Text(
+                'Unable to load',
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.error,
+                ),
+              )
+            else
+              Text(
+                amount,
+                style: Theme.of(context)
+                    .textTheme
+                    .headlineSmall
+                    ?.copyWith(
+                      fontWeight: FontWeight.bold,
+                      color: amountColor,
+                    ),
+              ),
+            const SizedBox(height: 8),
+            Text(
+              error ?? subtitle,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final salesAmount = DailySummaryApi.formatMoney(
+      _sales?['total_sales'],
+    );
+
+    final salesCount = DailySummaryApi.readCount(
+      _sales?['transaction_count'],
+    );
+
+    final repaymentsAmount = DailyRepaymentsApi.formatMoney(
+      _repayments?['total_repayments'],
+    );
+
+    final repaymentsCount = DailyRepaymentsApi.readCount(
+      _repayments?['payment_count'],
+    );
+    final creditorBalance = _creditorBalance ?? 0;
+    final expenseTotal = DailySummaryApi.formatMoney(
+      _sales?['expense_total'],
+    );
+    final drawingTotal = DailySummaryApi.formatMoney(
+      _sales?['drawing_total'],
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (widget.branchId.trim().isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 10),
+            child: Text('No assigned branch ID was provided. Check the staff branch assignment.',
+              style: TextStyle(color: Colors.red)),
+          ),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                "Today's Summary",
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+            ),
+            IconButton(
+              onPressed: _loading ? null : _load,
+              tooltip: 'Refresh daily summary',
+              icon: const Icon(Icons.refresh),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        _summaryCard(
+          title: "Today's Sales",
+          icon: Icons.point_of_sale,
+          amount: salesAmount,
+          subtitle: '$salesCount sales recorded today',
+          error: _salesError,
+          onTap: widget.onSalesTap,
+        ),
+        const SizedBox(height: 8),
+        _summaryCard(
+          title: 'Creditor Repayments Today',
+          icon: Icons.payments_outlined,
+          amount: repaymentsAmount,
+          subtitle:
+              '$repaymentsCount repayments received today',
+          error: _repaymentsError,
+        ),
+        const SizedBox(height: 8),
+        _summaryCard(
+          title: 'Total Creditor Balance',
+          icon: Icons.account_balance_wallet_outlined,
+          amount: DailySummaryApi.formatMoney(creditorBalance),
+          subtitle: creditorBalance > 0
+              ? 'Outstanding across all creditor accounts'
+              : creditorBalance < 0
+                  ? 'Net credit held for creditors'
+                  : 'No outstanding creditor balance',
+          error: _creditorError,
+          amountColor: creditorBalance > 0
+              ? const Color(0xFFB42318)
+              : creditorBalance < 0
+                  ? const Color(0xFF067647)
+                  : null,
+        ),
+        const SizedBox(height: 8),
+        _summaryCard(
+          title: "Today's Expenses",
+          icon: Icons.receipt_long_outlined,
+          amount: expenseTotal,
+          subtitle: 'Expenses reduce net profit',
+          error: _salesError,
+          amountColor: const Color(0xFFB54708),
+        ),
+        const SizedBox(height: 8),
+        _summaryCard(
+          title: "Today's Drawings",
+          icon: Icons.account_balance_wallet_outlined,
+          amount: drawingTotal,
+          subtitle: 'Cash withdrawn, not a business expense',
+          error: _salesError,
+          amountColor: const Color(0xFFB42318),
+        ),
+        const SizedBox(height: 8),
+        _summaryCard(
+          title: "Today's Net Profit",
+          icon: Icons.trending_up,
+          amount: _sales?['net_profit']?.toString() ?? 'Incomplete',
+          subtitle: _sales?['profit_data_complete'] == true
+              ? 'Sales less recorded cost and expenses'
+              : 'Requires complete product cost data',
+          error: _salesError,
+          amountColor: const Color(0xFF067647),
+        ),
+      ],
+    );
+  }
+}
+
+class _SummaryResult {
+  final Map<String, dynamic>? data;
+  final String? error;
+
+  const _SummaryResult({
+    this.data,
+    this.error,
+  });
+}

@@ -1,0 +1,987 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import '../services/offline_store.dart';
+import '../services/platform_admin_api.dart';
+
+class BusinessReportsScreen extends StatefulWidget {
+  final String token;
+
+  const BusinessReportsScreen({super.key, required this.token});
+
+  @override
+  State<BusinessReportsScreen> createState() => _BusinessReportsScreenState();
+}
+
+class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
+  static const _ink = Color(0xFF172033);
+  static const _muted = Color(0xFF667085);
+  static const _blue = Color(0xFF155EEF);
+
+  late DateTime _startDate;
+  late DateTime _endDate;
+  bool _loading = true;
+  String? _error;
+  Map<String, dynamic> _report = {};
+  int _section = 0;
+  String _period = 'month';
+  List<Map<String, dynamic>> _receipts = [];
+  String? _receiptsError;
+  List<Map<String, dynamic>> _adjustments = [];
+  String? _adjustmentsError;
+  final TextEditingController _stockSearch = TextEditingController();
+
+  static const _sections = [
+    'Branches',
+    'Tellers',
+    'Best sellers',
+    'Most profit',
+    'Expenses',
+    'Drawings',
+    'Stock receiving',
+    'Stock adjustments',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    final now = DateTime.now();
+    _startDate = DateTime(now.year, now.month, 1);
+    _endDate = DateTime(now.year, now.month, now.day);
+    _loadReport();
+  }
+
+  @override
+  void dispose() {
+    _stockSearch.dispose();
+    super.dispose();
+  }
+
+  String _dateParam(DateTime date) =>
+      '${date.year.toString().padLeft(4, '0')}-'
+      '${date.month.toString().padLeft(2, '0')}-'
+      '${date.day.toString().padLeft(2, '0')}';
+
+  String _dateLabel(DateTime date) =>
+      '${date.day.toString().padLeft(2, '0')}/'
+      '${date.month.toString().padLeft(2, '0')}/'
+      '${date.year}';
+
+  double _number(dynamic value) =>
+      double.tryParse(value?.toString() ?? '') ?? 0;
+
+  String _money(dynamic value) => 'USD ${_number(value).toStringAsFixed(2)}';
+
+  List<Map<String, dynamic>> _rows(String key) {
+    final value = _report[key];
+    if (value is! List) return [];
+    return value.whereType<Map>().map(Map<String, dynamic>.from).toList();
+  }
+
+  Future<void> _loadReport() async {
+    if (!mounted) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final result = await PlatformAdminApi.getBusinessSalesReport(
+        token: widget.token,
+        startDate: _dateParam(_startDate),
+        endDate: _dateParam(_endDate),
+      );
+      List<Map<String, dynamic>> receipts = [];
+      String? receiptsError;
+      try {
+        final receiptResult = await PlatformAdminApi.getStockReceivingHistory(
+          token: widget.token,
+          startDate: _dateParam(_startDate),
+          endDate: _dateParam(_endDate),
+        );
+        final raw = receiptResult['results'];
+        if (raw is List) {
+          receipts = raw
+              .whereType<Map>()
+              .map((r) => Map<String, dynamic>.from(r))
+              .toList();
+        }
+      } catch (error) {
+        receiptsError = error.toString().replaceFirst('Exception: ', '');
+      }
+      List<Map<String, dynamic>> adjustments = [];
+      String? adjustmentsError;
+      try {
+        final adjustmentResult =
+            await PlatformAdminApi.getStockAdjustmentHistory(
+              token: widget.token,
+              startDate: _dateParam(_startDate),
+              endDate: _dateParam(_endDate),
+            );
+        final raw = adjustmentResult['results'];
+        if (raw is List) {
+          adjustments = raw
+              .whereType<Map>()
+              .map((r) => Map<String, dynamic>.from(r))
+              .toList();
+        }
+      } catch (error) {
+        adjustmentsError = error.toString().replaceFirst('Exception: ', '');
+      }
+      await OfflineStore.saveSnapshot(_cacheKey, result);
+      if (!mounted) return;
+      setState(() {
+        _report = result;
+        _receipts = receipts;
+        _receiptsError = receiptsError;
+        _adjustments = adjustments;
+        _adjustmentsError = adjustmentsError;
+        _loading = false;
+      });
+    } catch (error) {
+      final cached = await OfflineStore.readSnapshot(_cacheKey);
+      if (cached != null) {
+        if (!mounted) return;
+        setState(() {
+          _report = cached;
+          _error = 'Showing saved report data';
+          _loading = false;
+        });
+        return;
+      }
+      if (!mounted) return;
+      setState(() {
+        _error = error.toString().replaceFirst('Exception: ', '');
+        _loading = false;
+      });
+    }
+  }
+
+  String get _cacheKey =>
+      'owner-report:${_dateParam(_startDate)}:${_dateParam(_endDate)}';
+
+  Future<void> _chooseDateRange() async {
+    final selected = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2020),
+      lastDate: DateTime.now(),
+      initialDateRange: DateTimeRange(start: _startDate, end: _endDate),
+    );
+    if (selected == null || !mounted) return;
+    setState(() {
+      _startDate = selected.start;
+      _endDate = selected.end;
+      _period = 'custom';
+    });
+    await _loadReport();
+  }
+
+  Future<void> _choosePeriod(String period) async {
+    final today = DateTime.now();
+    final end = DateTime(today.year, today.month, today.day);
+    final start = switch (period) {
+      'day' => end,
+      'week' => end.subtract(Duration(days: end.weekday - 1)),
+      'month' => DateTime(end.year, end.month),
+      'year' => DateTime(end.year),
+      _ => _startDate,
+    };
+    setState(() {
+      _period = period;
+      _startDate = start;
+      _endDate = end;
+    });
+    await _loadReport();
+  }
+
+  Widget _metric({
+    required String label,
+    required String value,
+    required IconData icon,
+    Color? color,
+  }) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: const Color(0xFFE7EBF3)),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            Icon(icon, color: color ?? _blue),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    style: const TextStyle(color: _muted, fontSize: 12),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    value,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: color ?? _ink,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _reportRow({
+    required String title,
+    required String subtitle,
+    required String trailing,
+    String? secondary,
+    Color? color,
+  }) {
+    return Card(
+      elevation: 0,
+      margin: const EdgeInsets.only(bottom: 8),
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: const BorderSide(color: Color(0xFFE7EBF3)),
+      ),
+      child: ListTile(
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+        subtitle: Text(subtitle),
+        trailing: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Text(
+              trailing,
+              style: TextStyle(
+                color: color ?? _ink,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            if (secondary != null)
+              Text(
+                secondary,
+                style: const TextStyle(color: _muted, fontSize: 11),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _stockNameSearch() {
+    if (_section != 6 && _section != 7) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: TextField(
+        controller: _stockSearch,
+        onChanged: (_) => setState(() {}),
+        decoration: InputDecoration(
+          labelText: 'Filter history by stock name',
+          prefixIcon: const Icon(Icons.search),
+          suffixIcon: _stockSearch.text.isEmpty
+              ? null
+              : IconButton(
+                  icon: const Icon(Icons.clear),
+                  onPressed: () {
+                    _stockSearch.clear();
+                    setState(() {});
+                  },
+                ),
+          border: const OutlineInputBorder(),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRows() {
+    final search = _stockSearch.text.trim().toLowerCase();
+    if (_section == 7) {
+      if (_adjustmentsError != null) {
+        return Text(
+          'Unable to load stock adjustments: $_adjustmentsError',
+          style: const TextStyle(color: Color(0xFFB42318)),
+        );
+      }
+      final records = _adjustments
+          .where(
+            (r) => (r['product_name']?.toString() ?? '').toLowerCase().contains(
+              search,
+            ),
+          )
+          .toList();
+      if (records.isEmpty) {
+        return const Padding(
+          padding: EdgeInsets.symmetric(vertical: 28),
+          child: Text(
+            'No stock adjustments match this period and product name.',
+            textAlign: TextAlign.center,
+          ),
+        );
+      }
+      return Column(
+        children: records.map((r) {
+          final date = DateTime.tryParse(r['adjusted_at']?.toString() ?? '');
+          final when = date == null
+              ? ''
+              : '${date.toLocal().day}/${date.toLocal().month}/${date.toLocal().year}';
+          final delta = _number(r['quantity_change']);
+          final changeText =
+              '${delta > 0 ? '+' : ''}${r['quantity_change'] ?? '0'}';
+          final reference = (r['reference']?.toString() ?? '').trim();
+          final notes = (r['notes']?.toString() ?? '').trim();
+          return Card(
+            child: ListTile(
+              isThreeLine: true,
+              title: Text(r['product_name']?.toString() ?? 'Product'),
+              subtitle: Text(
+                [
+                  r['branch_name']?.toString() ?? '',
+                  'By ${r['performed_by'] ?? 'Unknown'} · $when',
+                  'Before ${r['quantity_before'] ?? '-'} → After ${r['quantity_after'] ?? '-'}',
+                  if (reference.isNotEmpty) 'Ref: $reference',
+                  if (notes.isNotEmpty) 'Notes: $notes',
+                ].join('\n'),
+              ),
+              trailing: Text(
+                changeText,
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: delta < 0
+                      ? const Color(0xFFB42318)
+                      : const Color(0xFF067647),
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      );
+    }
+
+    if (_section == 6) {
+      if (_receiptsError != null) {
+        return Text(
+          'Unable to load stock receiving history: $_receiptsError',
+          style: const TextStyle(color: Color(0xFFB42318)),
+        );
+      }
+      if (_receipts.isEmpty) {
+        return const Padding(
+          padding: EdgeInsets.symmetric(vertical: 28),
+          child: Text(
+            'No stock receipts for this period.',
+            textAlign: TextAlign.center,
+          ),
+        );
+      }
+      return Column(
+        children: _receipts
+            .where(
+              (r) => (r['product_name']?.toString() ?? '')
+                  .toLowerCase()
+                  .contains(search),
+            )
+            .map((r) {
+              final date = DateTime.tryParse(
+                r['received_at']?.toString() ?? '',
+              );
+              final when = date == null
+                  ? ''
+                  : '${date.toLocal().day}/${date.toLocal().month}/${date.toLocal().year}';
+              final supplier = (r['supplier']?.toString() ?? '').trim();
+              final reference = (r['reference']?.toString() ?? '').trim();
+              return Card(
+                child: ListTile(
+                  isThreeLine: true,
+                  title: Text(r['product_name']?.toString() ?? 'Product'),
+                  subtitle: Text(
+                    [
+                      r['branch_name']?.toString() ?? '',
+                      if (supplier.isNotEmpty) 'Supplier: $supplier',
+                      if (reference.isNotEmpty) 'Ref: $reference',
+                      'By ${r['received_by'] ?? 'Unknown'} · $when',
+                      'Before ${r['quantity_before'] ?? '-'} → After ${r['quantity_after'] ?? '-'}',
+                    ].join('\n'),
+                  ),
+                  trailing: Text(
+                    '+${r['quantity_received'] ?? '0'}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF067647),
+                    ),
+                  ),
+                ),
+              );
+            })
+            .toList(),
+      );
+    }
+
+    final rows = switch (_section) {
+      0 => _rows('branches').map(
+        (row) => _reportRow(
+          title: row['branch_name']?.toString() ?? 'Branch',
+          subtitle: '${row['transaction_count'] ?? 0} completed sales',
+          trailing: _money(row['total_sales']),
+        ),
+      ),
+      1 => _rows('tellers').map(
+        (row) => _reportRow(
+          title: row['username']?.toString() ?? 'Teller',
+          subtitle: '${row['transaction_count'] ?? 0} completed sales',
+          trailing: _money(row['total_sales']),
+        ),
+      ),
+      2 => _rows('products').map(
+        (row) => _reportRow(
+          title: row['product_name']?.toString() ?? 'Product',
+          subtitle: '${row['quantity_sold'] ?? 0} units sold',
+          trailing: _money(row['sales_total']),
+        ),
+      ),
+      _ => _rows('most_profitable_products').map(
+        (row) => _reportRow(
+          title: row['product_name']?.toString() ?? 'Product',
+          subtitle: 'Gross profit after recorded cost',
+          trailing: _money(row['gross_profit']),
+          secondary: 'Sales ${_money(row['sales_total'])}',
+          color: const Color(0xFF067647),
+        ),
+      ),
+    };
+
+    final cashOutKey = _section == 4
+        ? 'expenses_by_category'
+        : _section == 5
+        ? 'drawings_by_category'
+        : null;
+    if (cashOutKey != null) {
+      final cashOutRows = _rows(cashOutKey).map(
+        (row) => _reportRow(
+          title: row['category_name']?.toString() ?? 'Category',
+          subtitle: '${row['entry_count'] ?? 0} entries',
+          trailing: _money(row['total']),
+          color: _section == 4
+              ? const Color(0xFFB54708)
+              : const Color(0xFFB42318),
+        ),
+      );
+      if (cashOutRows.isEmpty) {
+        return const Padding(
+          padding: EdgeInsets.symmetric(vertical: 28),
+          child: Text(
+            'No cash-out records for this period.',
+            textAlign: TextAlign.center,
+          ),
+        );
+      }
+      return Column(children: cashOutRows.toList());
+    }
+
+    if (rows.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 28),
+        child: Text(
+          'No report rows for this period.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: _muted),
+        ),
+      );
+    }
+    return Column(children: rows.toList());
+  }
+
+  Widget _inventoryValuation() {
+    final raw = _report['inventory_valuation'];
+    if (raw is! Map) {
+      return const Card(
+        child: Padding(
+          padding: EdgeInsets.all(16),
+          child: Text(
+            'Stock valuation is unavailable. Update the backend reports API.',
+          ),
+        ),
+      );
+    }
+    final v = Map<String, dynamic>.from(raw);
+    final complete = v['complete'] == true;
+    final missing =
+        int.tryParse('${v['missing_cost_stock_records'] ?? 0}') ?? 0;
+    final invalid =
+        int.tryParse('${v['invalid_selling_price_stock_records'] ?? 0}') ?? 0;
+    final date = DateTime.tryParse(v['as_of']?.toString() ?? '')?.toLocal();
+    final timestamp = date == null
+        ? 'Current snapshot'
+        : 'As at ${_dateLabel(date)} ${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
+    Widget line(String title, String value, {bool emphasis = false}) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              title,
+              style: TextStyle(
+                fontWeight: emphasis ? FontWeight.w700 : FontWeight.w400,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: emphasis && complete ? const Color(0xFF067647) : _ink,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Business stock valuation & projected profit',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'All branches · $timestamp · Not affected by sales date filters',
+              style: const TextStyle(color: _muted, fontSize: 12),
+            ),
+            const SizedBox(height: 10),
+            line(
+              'Total stock at cost',
+              v['stock_cost_value'] == null
+                  ? 'Incomplete'
+                  : _money(v['stock_cost_value']),
+            ),
+            line(
+              'Total stock at selling prices',
+              v['stock_selling_value'] == null
+                  ? 'Incomplete'
+                  : _money(v['stock_selling_value']),
+            ),
+            const Divider(),
+            line(
+              'Projected gross profit',
+              complete ? _money(v['projected_gross_profit']) : 'Incomplete',
+              emphasis: true,
+            ),
+            line(
+              'Potential gross margin',
+              v['gross_margin_percent'] == null
+                  ? '—'
+                  : '${v['gross_margin_percent']}%',
+            ),
+            line(
+              'Markup on cost',
+              v['markup_percent'] == null ? '—' : '${v['markup_percent']}%',
+            ),
+            if (!complete)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  'Valuation incomplete: $missing stock records have no cost price; '
+                  '$invalid have an invalid selling price. Known cost: ${_money(v['known_cost_value'])}. '
+                  'Projected profit is withheld until all stock is priced.',
+                  style: const TextStyle(
+                    color: Color(0xFFB54708),
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+            const SizedBox(height: 6),
+            const Text(
+              'Gross projection only: excludes discounts, taxes, shrinkage, and future operating expenses.',
+              style: TextStyle(color: _muted, fontSize: 12),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Map<String, dynamic>> get _trend => _rows('sales_trend');
+
+  Widget _trendChart() {
+    if (_trend.isEmpty) return const SizedBox.shrink();
+    final sales = _trend.map((row) => _number(row['sales'])).toList();
+    final expenses = _trend.map((row) => _number(row['expenses'])).toList();
+    final drawings = _trend.map((row) => _number(row['drawings'])).toList();
+    final width = math.max(320.0, _trend.length * 22.0);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Daily cash flow',
+          style: TextStyle(color: _ink, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          height: 190,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: CustomPaint(
+              size: Size(width, 170),
+              painter: _TrendPainter(
+                sales: sales,
+                expenses: expenses,
+                drawings: drawings,
+                labels: _trend
+                    .map((row) => row['date']?.toString() ?? '')
+                    .toList(),
+              ),
+            ),
+          ),
+        ),
+        Wrap(
+          spacing: 16,
+          runSpacing: 4,
+          children: const [
+            _ChartLegend(color: Color(0xFF067647), label: 'Sales'),
+            _ChartLegend(color: Color(0xFFB54708), label: 'Expenses'),
+            _ChartLegend(color: Color(0xFFB42318), label: 'Drawings'),
+          ],
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final summary = _report['summary'] is Map
+        ? Map<String, dynamic>.from(_report['summary'] as Map)
+        : <String, dynamic>{};
+    final profitComplete = summary['profit_data_complete'] == true;
+
+    return RefreshIndicator(
+      onRefresh: _loadReport,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Business performance',
+                  style: TextStyle(
+                    color: _ink,
+                    fontSize: 19,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Refresh reports',
+                onPressed: _loading ? null : _loadReport,
+                icon: const Icon(Icons.refresh),
+              ),
+            ],
+          ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'day', label: Text('Day')),
+                ButtonSegment(value: 'week', label: Text('Week')),
+                ButtonSegment(value: 'month', label: Text('Month')),
+                ButtonSegment(value: 'year', label: Text('Year')),
+              ],
+              selected: _period == 'custom' ? {'month'} : {_period},
+              onSelectionChanged: _loading
+                  ? null
+                  : (selection) => _choosePeriod(selection.first),
+            ),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              onPressed: _loading ? null : _chooseDateRange,
+              icon: const Icon(Icons.calendar_month_outlined),
+              label: Text(
+                _period == 'custom'
+                    ? '${_dateLabel(_startDate)} - ${_dateLabel(_endDate)}'
+                    : 'Custom range',
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (_loading && _report.isEmpty)
+            const Center(
+              child: Padding(
+                padding: EdgeInsets.all(28),
+                child: CircularProgressIndicator(),
+              ),
+            )
+          else if (_error != null && _report.isEmpty)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  children: [
+                    Text(_error!, textAlign: TextAlign.center),
+                    const SizedBox(height: 8),
+                    TextButton.icon(
+                      onPressed: _loadReport,
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else ...[
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  'Refresh failed: $_error',
+                  style: const TextStyle(color: Color(0xFFB42318)),
+                ),
+              ),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final columns = constraints.maxWidth >= 760 ? 4 : 2;
+                return GridView.count(
+                  crossAxisCount: columns,
+                  crossAxisSpacing: 8,
+                  mainAxisSpacing: 8,
+                  mainAxisExtent: 112,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  children: [
+                    _metric(
+                      label: 'Sales',
+                      value: _money(summary['total_sales']),
+                      icon: Icons.point_of_sale_outlined,
+                    ),
+                    _metric(
+                      label: 'Transactions',
+                      value: '${summary['transaction_count'] ?? 0}',
+                      icon: Icons.receipt_long_outlined,
+                    ),
+                    _metric(
+                      label: 'Recorded cost',
+                      value: profitComplete
+                          ? _money(summary['cost_total'])
+                          : 'Incomplete',
+                      icon: Icons.inventory_2_outlined,
+                      color: profitComplete ? _ink : const Color(0xFFB54708),
+                    ),
+                    _metric(
+                      label: 'Gross profit',
+                      value: profitComplete
+                          ? _money(summary['gross_profit'])
+                          : 'Incomplete',
+                      icon: Icons.trending_up,
+                      color: profitComplete
+                          ? const Color(0xFF067647)
+                          : const Color(0xFFB54708),
+                    ),
+                    _metric(
+                      label: 'Expenses',
+                      value: _money(summary['expense_total']),
+                      icon: Icons.receipt_long_outlined,
+                      color: const Color(0xFFB54708),
+                    ),
+                    _metric(
+                      label: 'Drawings',
+                      value: _money(summary['drawing_total']),
+                      icon: Icons.account_balance_wallet_outlined,
+                      color: const Color(0xFFB42318),
+                    ),
+                    _metric(
+                      label: 'Net profit',
+                      value: profitComplete
+                          ? _money(summary['net_profit'])
+                          : 'Incomplete',
+                      icon: Icons.trending_down,
+                      color: profitComplete
+                          ? const Color(0xFF067647)
+                          : const Color(0xFFB54708),
+                    ),
+                    _metric(
+                      label: 'Cash balance change',
+                      value: _money(summary['cash_balance_change']),
+                      icon: Icons.payments_outlined,
+                    ),
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: 12),
+            _inventoryValuation(),
+            if (!profitComplete)
+              const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Text(
+                  'Profit is calculated only where sale-time cost prices are known. Older sales without cost snapshots are excluded from profit totals.',
+                  style: TextStyle(color: _muted, fontSize: 12),
+                ),
+              ),
+            const SizedBox(height: 14),
+            _trendChart(),
+            const SizedBox(height: 18),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: List.generate(_sections.length, (index) {
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text(_sections[index]),
+                      selected: _section == index,
+                      onSelected: (_) => setState(() => _section = index),
+                    ),
+                  );
+                }),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              _sections[_section],
+              style: const TextStyle(
+                color: _ink,
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 8),
+            _stockNameSearch(),
+            _buildRows(),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ChartLegend extends StatelessWidget {
+  final Color color;
+  final String label;
+
+  const _ChartLegend({required this.color, required this.label});
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Container(
+        width: 9,
+        height: 9,
+        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+      ),
+      const SizedBox(width: 5),
+      Text(
+        label,
+        style: const TextStyle(fontSize: 11, color: Color(0xFF667085)),
+      ),
+    ],
+  );
+}
+
+class _TrendPainter extends CustomPainter {
+  final List<double> sales;
+  final List<double> expenses;
+  final List<double> drawings;
+  final List<String> labels;
+
+  const _TrendPainter({
+    required this.sales,
+    required this.expenses,
+    required this.drawings,
+    required this.labels,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const left = 8.0;
+    const top = 8.0;
+    const bottom = 26.0;
+    final plotHeight = size.height - top - bottom;
+    final plotWidth = size.width - left - 8;
+    final maxValue = <double>[
+      ...sales,
+      ...expenses,
+      ...drawings,
+    ].fold<double>(1, (maximum, value) => math.max(maximum, value));
+    final gridPaint = Paint()
+      ..color = const Color(0xFFE7EBF3)
+      ..strokeWidth = 1;
+    for (var index = 0; index <= 3; index++) {
+      final y = top + plotHeight * index / 3;
+      canvas.drawLine(Offset(left, y), Offset(size.width - 4, y), gridPaint);
+    }
+    void drawSeries(List<double> values, Color color) {
+      if (values.isEmpty) return;
+      final path = Path();
+      for (var index = 0; index < values.length; index++) {
+        final x =
+            left +
+            (values.length == 1
+                ? plotWidth / 2
+                : plotWidth * index / (values.length - 1));
+        final y = top + plotHeight * (1 - values[index] / maxValue);
+        if (index == 0) {
+          path.moveTo(x, y);
+        } else {
+          path.lineTo(x, y);
+        }
+        canvas.drawCircle(Offset(x, y), 2.5, Paint()..color = color);
+      }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = color
+          ..strokeWidth = 2
+          ..style = PaintingStyle.stroke,
+      );
+    }
+
+    drawSeries(sales, const Color(0xFF067647));
+    drawSeries(expenses, const Color(0xFFB54708));
+    drawSeries(drawings, const Color(0xFFB42318));
+    if (labels.isNotEmpty) {
+      final textStyle = const TextStyle(color: Color(0xFF667085), fontSize: 9);
+      final step = math.max(1, (labels.length / 6).ceil());
+      for (var index = 0; index < labels.length; index += step) {
+        final date = DateTime.tryParse(labels[index]);
+        if (date == null) continue;
+        final text = TextPainter(
+          text: TextSpan(text: '${date.month}/${date.day}', style: textStyle),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        final x =
+            left +
+            (labels.length == 1
+                ? plotWidth / 2
+                : plotWidth * index / (labels.length - 1));
+        text.paint(canvas, Offset(x - text.width / 2, size.height - 16));
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _TrendPainter oldDelegate) =>
+      oldDelegate.sales != sales ||
+      oldDelegate.expenses != expenses ||
+      oldDelegate.drawings != drawings ||
+      oldDelegate.labels != labels;
+}

@@ -1,0 +1,1306 @@
+
+import 'package:flutter/material.dart';
+
+import '../services/platform_admin_api.dart';
+
+class ProductManagementScreen extends StatefulWidget {
+  final String initialToken;
+
+  const ProductManagementScreen({super.key, required this.initialToken});
+
+  @override
+  State<ProductManagementScreen> createState() =>
+      _ProductManagementScreenState();
+}
+
+class _ProductManagementScreenState extends State<ProductManagementScreen> {
+  static const Color primaryBlue = Color(0xFF155EEF);
+  static const Color darkText = Color(0xFF172033);
+
+  late final String _token;
+
+  bool _loading = true;
+  bool _deactivating = false;
+  bool _adjustingStock = false;
+
+  String? _error;
+  String? _stockError;
+
+  List<Map<String, dynamic>> _products = [];
+  List<Map<String, dynamic>> _branches = [];
+  List<Map<String, dynamic>> _branchStock = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _token = widget.initialToken;
+    _loadProducts();
+    _loadBranchesAndStock();
+  }
+
+  Future<void> _loadProducts() async {
+    if (!mounted) return;
+
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+
+    try {
+      final result = await PlatformAdminApi.getProducts(token: _token);
+      final rawProducts = result['results'] ?? result['products'];
+
+      if (rawProducts is! List) {
+        throw Exception('The server returned an unexpected products format.');
+      }
+
+      final products = rawProducts
+          .whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList();
+
+      if (!mounted) return;
+
+      setState(() {
+        _products = products;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _error = e.toString().replaceFirst('Exception: ', '');
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _loadBranchesAndStock() async {
+    try {
+      final branchResult = await PlatformAdminApi.getOwnerBranches(
+        token: _token,
+      );
+
+      final rawBranches = branchResult['branches'];
+
+      if (rawBranches is! List) {
+        throw Exception('The server returned an unexpected branches format.');
+      }
+
+      final branches = rawBranches
+          .whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .where(
+            (branch) =>
+                (branch['status']?.toString() ?? 'active') == 'active',
+          )
+          .toList();
+
+      final stockResult = await PlatformAdminApi.getBranchStock(token: _token);
+      final rawStock = stockResult['results'] ?? stockResult['stock'];
+
+      if (rawStock is! List) {
+        throw Exception('The server returned an unexpected stock format.');
+      }
+
+      final stock = rawStock
+          .whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList();
+
+      if (!mounted) return;
+
+      setState(() {
+        _branches = branches;
+        _branchStock = stock;
+        _stockError = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _stockError = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
+  }
+
+  String _quantityFor(String productId, String branchId) {
+    for (final record in _branchStock) {
+      if (record['product']?.toString() == productId &&
+          record['branch']?.toString() == branchId) {
+        final rawQuantity = record['quantity']?.toString() ?? '0';
+        final parsed = num.tryParse(rawQuantity);
+        if (parsed != null && parsed.isFinite && parsed == parsed.roundToDouble()) {
+          return parsed.toInt().toString();
+        }
+        return rawQuantity;
+      }
+    }
+    return '0';
+  }
+
+  String _money(dynamic value) {
+    final amount = double.tryParse(value?.toString() ?? '') ?? 0;
+    return amount.toStringAsFixed(2);
+  }
+
+  Future<void> _showProductDialog({
+    Map<String, dynamic>? product,
+  }) async {
+    if (_deactivating || _adjustingStock) return;
+
+    if (_branches.isEmpty && _stockError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not load branch stock: $_stockError'),
+          backgroundColor: const Color(0xFFB42318),
+        ),
+      );
+      return;
+    }
+
+    final result = await showDialog<Map<String, dynamic>>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _ProductFormDialog(
+        token: _token,
+        product: product,
+        branches: _branches,
+      ),
+    );
+
+    if (!mounted || result == null || result['saved'] != true) return;
+
+    // Capture the messenger before awaiting further work.
+    final messenger = ScaffoldMessenger.of(context);
+
+    await _loadProducts();
+    await _loadBranchesAndStock();
+
+    if (!mounted) return;
+
+    final stockError = result['stockError']?.toString();
+
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          stockError == null || stockError.isEmpty
+              ? (product == null
+                  ? 'Product created successfully.'
+                  : 'Product updated successfully.')
+              : 'Product created, but initial stock was not recorded: '
+                  '$stockError',
+        ),
+        backgroundColor: stockError == null || stockError.isEmpty
+            ? const Color(0xFF067647)
+            : const Color(0xFFB42318),
+      ),
+    );
+  }
+
+  Future<void> _adjustBranchStock({
+    required Map<String, dynamic> product,
+    required Map<String, dynamic> branch,
+    required String currentQuantity,
+  }) async {
+    if (_adjustingStock || _deactivating) return;
+
+    final result = await showDialog<Map<String, String>>(
+      context: context,
+      builder: (_) => _StockAdjustmentDialog(
+        productName: product['name']?.toString() ?? 'Product',
+        branchName: branch['name']?.toString() ?? 'Branch',
+        currentQuantity: currentQuantity,
+      ),
+    );
+
+    if (result == null || !mounted) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _adjustingStock = true);
+
+    try {
+      await PlatformAdminApi.adjustStock(
+        token: _token,
+        branchId: branch['id'].toString(),
+        productId: product['id'].toString(),
+        quantity: result['quantity']!,
+        reference: result['reference'] ?? '',
+        notes: result['notes'] ?? '',
+      );
+
+      await _loadBranchesAndStock();
+
+      if (!mounted) return;
+
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Branch stock quantity updated successfully.'),
+          backgroundColor: Color(0xFF067647),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: const Color(0xFFB42318),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _adjustingStock = false);
+      }
+    }
+  }
+
+  Future<void> _deactivateProduct(
+    Map<String, dynamic> product,
+  ) async {
+    if (_deactivating) return;
+
+    final name = product['name']?.toString() ?? 'this product';
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Deactivate product?'),
+        content: Text(
+          'Are you sure you want to deactivate "$name"? '
+          'It will no longer appear in the active product list. '
+          'This does not delete the product record.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFB42318),
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Deactivate'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+
+    setState(() => _deactivating = true);
+
+    try {
+      await PlatformAdminApi.deactivateProduct(
+        token: _token,
+        productId: product['id'].toString(),
+      );
+
+      if (!mounted) return;
+
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Product deactivated successfully.'),
+          backgroundColor: Color(0xFF067647),
+        ),
+      );
+
+      await _loadProducts();
+    } catch (e) {
+      if (!mounted) return;
+
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: const Color(0xFFB42318),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _deactivating = false);
+      }
+    }
+  }
+
+  Widget _buildProductCard(Map<String, dynamic> product) {
+    final name = product['name']?.toString() ?? 'Unnamed product';
+    final sku = product['sku']?.toString() ?? 'N/A';
+    final barcode = product['barcode']?.toString() ?? '';
+    final category = product['category']?.toString() ?? '';
+    final price = _money(product['standard_price']);
+
+    return Card(
+      elevation: 0,
+      color: Colors.white,
+      margin: const EdgeInsets.only(bottom: 12),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: Colors.grey.shade200),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(15),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 46,
+                  height: 46,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEAF0FF),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(
+                    Icons.inventory_2_outlined,
+                    color: primaryBlue,
+                    size: 25,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name,
+                        style: const TextStyle(
+                          color: darkText,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'SKU: $sku',
+                        style: const TextStyle(
+                          color: Color(0xFF667085),
+                          fontSize: 12,
+                        ),
+                      ),
+                      if (barcode.isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          'Barcode: $barcode',
+                          style: const TextStyle(
+                            color: Color(0xFF667085),
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                      if (category.isNotEmpty) ...[
+                        const SizedBox(height: 5),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF2F4F7),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Text(
+                            category,
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '\$$price',
+                  style: const TextStyle(
+                    color: primaryBlue,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                  ),
+                ),
+              ],
+            ),
+            const Divider(height: 24),
+            if (_branches.isEmpty)
+              const Text(
+                'Branch stock: no active branches found.',
+                style: TextStyle(
+                  color: Color(0xFF667085),
+                  fontSize: 12,
+                ),
+              )
+            else
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Stock by branch',
+                    style: TextStyle(
+                      color: Color(0xFF475467),
+                      fontWeight: FontWeight.w600,
+                      fontSize: 12,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  ..._branches.map((branch) {
+                    final branchId = branch['id']?.toString() ?? '';
+                    final branchName =
+                        branch['name']?.toString() ?? 'Branch';
+                    final quantity = _quantityFor(
+                      product['id']?.toString() ?? '',
+                      branchId,
+                    );
+
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              branchName,
+                              style: const TextStyle(
+                                color: Color(0xFF667085),
+                                fontSize: 12,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          Text(
+                            quantity,
+                            style: const TextStyle(
+                              color: darkText,
+                              fontWeight: FontWeight.w600,
+                              fontSize: 12,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          IconButton(
+                            tooltip: 'Edit $branchName stock quantity',
+                            visualDensity: VisualDensity.compact,
+                            constraints: const BoxConstraints(
+                              minWidth: 36,
+                              minHeight: 36,
+                            ),
+                            padding: EdgeInsets.zero,
+                            onPressed: _adjustingStock || _deactivating
+                                ? null
+                                : () => _adjustBranchStock(
+                                      product: product,
+                                      branch: branch,
+                                      currentQuantity: quantity,
+                                    ),
+                            icon: const Icon(
+                              Icons.edit_outlined,
+                              size: 17,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
+                ],
+              ),
+            Row(
+              children: [
+                const Spacer(),
+                TextButton.icon(
+                  onPressed: _deactivating || _adjustingStock
+                      ? null
+                      : () => _showProductDialog(product: product),
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                  label: const Text('Edit'),
+                ),
+                const SizedBox(width: 6),
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor: const Color(0xFFB42318),
+                  ),
+                  onPressed: _deactivating || _adjustingStock
+                      ? null
+                      : () => _deactivateProduct(product),
+                  icon: const Icon(Icons.archive_outlined, size: 18),
+                  label: const Text('Deactivate'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody() {
+    if (_loading && _products.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (_error != null && _products.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.cloud_off_outlined,
+                size: 46,
+                color: Color(0xFFB42318),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Could not load products',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(_error!, textAlign: TextAlign.center),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: _loadProducts,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Try again'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: () async {
+        await _loadProducts();
+        await _loadBranchesAndStock();
+      },
+      child: ListView(
+        padding: const EdgeInsets.all(18),
+        children: [
+          Card(
+            elevation: 0,
+            color: const Color(0xFFEAF0FF),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.inventory_2_outlined,
+                    color: primaryBlue,
+                    size: 30,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Active products',
+                          style: TextStyle(
+                            color: Color(0xFF475467),
+                            fontSize: 13,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${_products.length}',
+                          style: const TextStyle(
+                            color: darkText,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 25,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  FilledButton.icon(
+                    onPressed: _deactivating || _adjustingStock
+                        ? null
+                        : () => _showProductDialog(),
+                    icon: const Icon(Icons.add, size: 18),
+                    label: const Text('Add product'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Refresh warning: $_error',
+              style: const TextStyle(color: Color(0xFFB42318)),
+            ),
+          ],
+          if (_stockError != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Stock/branch warning: $_stockError',
+              style: const TextStyle(color: Color(0xFFB42318)),
+            ),
+          ],
+          const SizedBox(height: 18),
+          if (_products.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 50),
+              child: Column(
+                children: [
+                  Icon(
+                    Icons.inventory_2_outlined,
+                    size: 48,
+                    color: Colors.grey,
+                  ),
+                  SizedBox(height: 12),
+                  Text(
+                    'No active products yet',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  SizedBox(height: 6),
+                  Text(
+                    'Select Add product to create your first product.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.grey),
+                  ),
+                ],
+              ),
+            )
+          else
+            ..._products.map(_buildProductCard),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(
+          'Product Management',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh products',
+            onPressed: _loading
+                ? null
+                : () async {
+                    await _loadProducts();
+                    await _loadBranchesAndStock();
+                  },
+            icon: const Icon(Icons.refresh),
+          ),
+          const SizedBox(width: 8),
+        ],
+      ),
+      body: _buildBody(),
+    );
+  }
+}
+
+class _StockAdjustmentDialog extends StatefulWidget {
+  final String productName;
+  final String branchName;
+  final String currentQuantity;
+
+  const _StockAdjustmentDialog({
+    required this.productName,
+    required this.branchName,
+    required this.currentQuantity,
+  });
+
+  @override
+  State<_StockAdjustmentDialog> createState() => _StockAdjustmentDialogState();
+}
+
+class _StockAdjustmentDialogState extends State<_StockAdjustmentDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _quantityController;
+  late final TextEditingController _referenceController;
+  late final TextEditingController _notesController;
+
+  @override
+  void initState() {
+    super.initState();
+    _quantityController = TextEditingController(
+      text: widget.currentQuantity,
+    );
+    _referenceController = TextEditingController();
+    _notesController = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _quantityController.dispose();
+    _referenceController.dispose();
+    _notesController.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    if (!_formKey.currentState!.validate()) return;
+
+    Navigator.of(context).pop({
+      'quantity': _quantityController.text.trim(),
+      'reference': _referenceController.text.trim(),
+      'notes': _notesController.text.trim(),
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final screenSize = MediaQuery.sizeOf(context);
+
+    return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(
+        horizontal: 16,
+        vertical: 20,
+      ),
+      title: const Text('Adjust branch stock'),
+      content: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: 460,
+          maxHeight: screenSize.height * 0.65,
+        ),
+        child: SizedBox(
+          width: screenSize.width < 520 ? screenSize.width - 64 : 460,
+          child: SingleChildScrollView(
+            child: Form(
+              key: _formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Product: ${widget.productName}',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 8),
+                  Text('Branch: ${widget.branchName}'),
+                  const SizedBox(height: 8),
+                  Text('Current quantity: ${widget.currentQuantity}'),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: _quantityController,
+                    autofocus: true,
+                    decoration: const InputDecoration(
+                      labelText: 'New target quantity *',
+                      helperText:
+                          'Enter the total quantity this branch should have. '
+                          'Enter 0 if there is no stock.',
+                      border: OutlineInputBorder(),
+                    ),
+                    keyboardType: TextInputType.number,
+                    validator: (value) {
+                      final input = value?.trim() ?? '';
+                      final quantity = int.tryParse(input);
+
+                      if (input.isEmpty) {
+                        return 'Enter a target quantity.';
+                      }
+                      if (quantity == null || quantity < 0) {
+                        return 'Enter a whole number of 0 or more.';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _referenceController,
+                    maxLength: 150,
+                    decoration: const InputDecoration(
+                      labelText: 'Reference (optional)',
+                      hintText: 'e.g. Stock count',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  TextFormField(
+                    controller: _notesController,
+                    minLines: 2,
+                    maxLines: 4,
+                    decoration: const InputDecoration(
+                      labelText: 'Reason / notes (optional)',
+                      border: OutlineInputBorder(),
+                      alignLabelWithHint: true,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton.icon(
+          onPressed: _save,
+          icon: const Icon(Icons.save_outlined),
+          label: const Text('Save quantity'),
+        ),
+      ],
+    );
+  }
+}
+
+class _ProductFormDialog extends StatefulWidget {
+  final String token;
+  final Map<String, dynamic>? product;
+  final List<Map<String, dynamic>> branches;
+
+  const _ProductFormDialog({
+    required this.token,
+    required this.product,
+    required this.branches,
+  });
+
+  @override
+  State<_ProductFormDialog> createState() => _ProductFormDialogState();
+}
+
+class _ProductFormDialogState extends State<_ProductFormDialog> {
+  final _formKey = GlobalKey<FormState>();
+
+  late final TextEditingController _skuController;
+  late final TextEditingController _nameController;
+  late final TextEditingController _barcodeController;
+  late final TextEditingController _categoryController;
+  late final TextEditingController _descriptionController;
+  late final TextEditingController _costPriceController;
+  late final TextEditingController _priceController;
+  late final TextEditingController _quantityController;
+
+  String? _selectedBranchId;
+  bool _saving = false;
+  String? _formError;
+  bool _productWasCreated = false;
+
+  bool get _isEditing => widget.product != null;
+
+  @override
+  void initState() {
+    super.initState();
+
+    final product = widget.product;
+
+    _skuController = TextEditingController(
+      text: product?['sku']?.toString() ?? '',
+    );
+    _nameController = TextEditingController(
+      text: product?['name']?.toString() ?? '',
+    );
+    _barcodeController = TextEditingController(
+      text: product?['barcode']?.toString() ?? '',
+    );
+    _categoryController = TextEditingController(
+      text: product?['category']?.toString() ?? '',
+    );
+    _descriptionController = TextEditingController(
+      text: product?['description']?.toString() ?? '',
+    );
+    _costPriceController = TextEditingController(
+      text: product?['cost_price']?.toString() ?? '',
+    );
+    _priceController = TextEditingController(
+      text: product?['standard_price']?.toString() ?? '',
+    );
+    _quantityController = TextEditingController(text: '0');
+
+    if (widget.branches.length == 1) {
+      _selectedBranchId = widget.branches.first['id']?.toString();
+    }
+  }
+
+  @override
+  void dispose() {
+    _skuController.dispose();
+    _nameController.dispose();
+    _barcodeController.dispose();
+    _categoryController.dispose();
+    _descriptionController.dispose();
+    _costPriceController.dispose();
+    _priceController.dispose();
+    _quantityController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _saveProduct() async {
+    if (_saving || !_formKey.currentState!.validate()) return;
+
+    final initialQuantity =
+        int.tryParse(_quantityController.text.trim()) ?? 0;
+
+    if (!_isEditing &&
+        initialQuantity > 0 &&
+        _selectedBranchId == null) {
+      setState(() {
+        _formError =
+            'Choose the branch that will receive the initial stock.';
+      });
+      return;
+    }
+
+    setState(() {
+      _saving = true;
+      _formError = null;
+    });
+
+    try {
+      if (_isEditing) {
+        await PlatformAdminApi.updateProduct(
+          token: widget.token,
+          productId: widget.product!['id'].toString(),
+          sku: _skuController.text.trim(),
+          barcode: _barcodeController.text.trim(),
+          name: _nameController.text.trim(),
+          category: _categoryController.text.trim(),
+          description: _descriptionController.text.trim(),
+          costPrice: _costPriceController.text.trim(),
+          standardPrice: _priceController.text.trim(),
+        );
+
+        if (!mounted) return;
+
+        Navigator.of(context).pop({'saved': true});
+        return;
+      }
+
+      final created = await PlatformAdminApi.createProduct(
+        token: widget.token,
+        sku: _skuController.text.trim(),
+        name: _nameController.text.trim(),
+        costPrice: _costPriceController.text.trim(),
+        standardPrice: _priceController.text.trim(),
+        barcode: _barcodeController.text.trim(),
+        category: _categoryController.text.trim(),
+        description: _descriptionController.text.trim(),
+      );
+
+      _productWasCreated = true;
+      String? stockError;
+
+      if (initialQuantity > 0) {
+        final productId = created['id']?.toString();
+
+        if (productId == null || productId.isEmpty) {
+          stockError =
+              'The server created the product but did not return its ID.';
+        } else {
+          try {
+            await PlatformAdminApi.receiveStock(
+              token: widget.token,
+              branchId: _selectedBranchId!,
+              productId: productId,
+              quantity: _quantityController.text.trim(),
+              reference: 'Initial stock for ${_skuController.text.trim()}',
+              notes: 'Initial quantity entered during product creation.',
+            );
+          } catch (e) {
+            stockError = e.toString().replaceFirst('Exception: ', '');
+          }
+        }
+      }
+
+      if (!mounted) return;
+
+      Navigator.of(context).pop({
+        'saved': true,
+        'stockError': ?stockError,
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      final message = e.toString().replaceFirst('Exception: ', '');
+
+      if (_productWasCreated) {
+        Navigator.of(context).pop({
+          'saved': true,
+          'stockError': message,
+        });
+        return;
+      }
+
+      setState(() {
+        _formError = message;
+        _saving = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isNewProduct = !_isEditing;
+    final screenSize = MediaQuery.sizeOf(context);
+
+    return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(
+        horizontal: 16,
+        vertical: 20,
+      ),
+      title: Text(_isEditing ? 'Edit product' : 'Add product'),
+      content: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: 460,
+          maxHeight: screenSize.height * 0.72,
+        ),
+        child: SizedBox(
+          width: screenSize.width < 520
+              ? screenSize.width - 64
+              : 460,
+          child: SingleChildScrollView(
+            child: Form(
+              key: _formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    controller: _skuController,
+                    decoration: const InputDecoration(
+                      labelText: 'SKU *',
+                      hintText: 'e.g. CHG-001',
+                      border: OutlineInputBorder(),
+                    ),
+                    maxLength: 100,
+                    textCapitalization: TextCapitalization.characters,
+                    validator: (value) {
+                      if (value == null || value.trim().isEmpty) {
+                        return 'Enter a SKU.';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _nameController,
+                    decoration: const InputDecoration(
+                      labelText: 'Product name *',
+                      hintText: 'e.g. USB-C charger',
+                      border: OutlineInputBorder(),
+                    ),
+                    maxLength: 200,
+                    validator: (value) {
+                      if (value == null || value.trim().isEmpty) {
+                        return 'Enter a product name.';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _barcodeController,
+                    decoration: const InputDecoration(
+                      labelText: 'Barcode (optional)',
+                      border: OutlineInputBorder(),
+                    ),
+                    maxLength: 100,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _categoryController,
+                    decoration: const InputDecoration(
+                      labelText: 'Category (optional)',
+                      hintText: 'e.g. Chargers',
+                      border: OutlineInputBorder(),
+                    ),
+                    maxLength: 100,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _priceController,
+                    decoration: const InputDecoration(
+                      labelText: 'Standard selling price *',
+                      prefixText: r'$ ',
+                      border: OutlineInputBorder(),
+                    ),
+                    keyboardType:
+                        const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    validator: (value) {
+                      final input = value?.trim() ?? '';
+                      final price = double.tryParse(input);
+
+                      if (input.isEmpty) {
+                        return 'Enter a selling price.';
+                      }
+
+                      if (price == null ||
+                          !price.isFinite ||
+                          price < 0) {
+                        return 'Enter a valid non-negative price.';
+                      }
+
+                      final parts = input.split('.');
+                      if (parts.length > 2 ||
+                          (parts.length == 2 &&
+                              parts[1].length > 2)) {
+                        return 'Use no more than 2 decimal places.';
+                      }
+
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _costPriceController,
+                    decoration: const InputDecoration(
+                      labelText: 'Cost price *',
+                      prefixText: r'$ ',
+                      border: OutlineInputBorder(),
+                    ),
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    validator: (value) {
+                      final input = value?.trim() ?? '';
+                      final price = double.tryParse(input);
+                      if (input.isEmpty) return 'Enter a cost price.';
+                      if (price == null || !price.isFinite || price < 0) {
+                        return 'Enter a valid non-negative cost price.';
+                      }
+                      final parts = input.split('.');
+                      if (parts.length > 2 ||
+                          (parts.length == 2 && parts[1].length > 2)) {
+                        return 'Use no more than 2 decimal places.';
+                      }
+                      return null;
+                    },
+                  ),
+                  if (isNewProduct) ...[
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      initialValue: _selectedBranchId,
+                      isExpanded: true,
+                      menuMaxHeight:
+                          MediaQuery.sizeOf(context).height * 0.40,
+                      decoration: const InputDecoration(
+                        labelText: 'Branch for initial stock',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: widget.branches.map((branch) {
+                        final id = branch['id']?.toString() ?? '';
+                        final name =
+                            branch['name']?.toString() ?? 'Branch';
+                        final code = branch['code']?.toString() ?? '';
+
+                        return DropdownMenuItem<String>(
+                          value: id,
+                          child: Text(
+                            code.isEmpty ? name : '$name ($code)',
+                            overflow: TextOverflow.ellipsis,
+                            maxLines: 1,
+                          ),
+                        );
+                      }).toList(),
+                      onChanged: _saving
+                          ? null
+                          : (value) {
+                              setState(() {
+                                _selectedBranchId = value;
+                                _formError = null;
+                              });
+                            },
+                      hint: const Text('Select a branch'),
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _quantityController,
+                      decoration: const InputDecoration(
+                        labelText: 'Initial quantity',
+                        helperText:
+                            'Enter 0 if no stock is being received yet.',
+                        border: OutlineInputBorder(),
+                      ),
+                      keyboardType: TextInputType.number,
+                      validator: (value) {
+                        final input = value?.trim() ?? '';
+                        final quantity = int.tryParse(input);
+
+                        if (input.isEmpty) {
+                          return 'Enter an initial quantity.';
+                        }
+
+                        if (quantity == null ||
+                            !quantity.isFinite ||
+                            quantity < 0) {
+                          return 'Enter a whole number of 0 or more.';
+                        }
+
+                        return null;
+                      },
+                    ),
+                  ] else ...[
+                    const SizedBox(height: 12),
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Stock quantities are managed separately by branch. '
+                        'Editing product details will not change stock.',
+                        style: TextStyle(
+                          color: Color(0xFF667085),
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _descriptionController,
+                    decoration: const InputDecoration(
+                      labelText: 'Description (optional)',
+                      border: OutlineInputBorder(),
+                      alignLabelWithHint: true,
+                    ),
+                    maxLines: 3,
+                  ),
+                  ...?(_formError == null
+                      ? null
+                      : <Widget>[
+                          const SizedBox(height: 12),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              _formError!,
+                              style: const TextStyle(
+                                color: Color(0xFFB42318),
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        ]),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving
+              ? null
+              : () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton.icon(
+          onPressed: _saving ? null : _saveProduct,
+          icon: _saving
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.save_outlined),
+          label: Text(_saving ? 'Saving...' : 'Save product'),
+        ),
+      ],
+    );
+  }
+}

@@ -1,0 +1,48 @@
+from inventory.stock_adjustment_history import StockAdjustmentHistoryView
+from inventory.receiving_history import StockReceivingHistoryView
+
+from django.urls import path
+
+from inventory.views import (
+    BranchStockListView,
+    ProductDeactivateView,
+    ProductDetailView,
+    ProductListCreateView,
+    StockAdjustView,
+    StockReceiveView,
+)
+
+urlpatterns = [
+    path("stock/adjustment-history/", StockAdjustmentHistoryView.as_view(), name="stock-adjustment-history"),
+    path("stock/receiving-history/", StockReceivingHistoryView.as_view(), name="stock-receiving-history"),
+    path(
+        "products/",
+        ProductListCreateView.as_view(),
+        name="product-list-create",
+    ),
+    path(
+        "products/<uuid:product_id>/",
+        ProductDetailView.as_view(),
+        name="product-detail",
+    ),
+    path(
+        "products/<uuid:product_id>/deactivate/",
+        ProductDeactivateView.as_view(),
+        name="product-deactivate",
+    ),
+    path(
+        "stock/",
+        BranchStockListView.as_view(),
+        name="branch-stock-list",
+    ),
+    path(
+        "stock/receive/",
+        StockReceiveView.as_view(),
+        name="stock-receive",
+    ),
+    path(
+        "stock/adjust/",
+        StockAdjustView.as_view(),
+        name="stock-adjust",
+    ),
+]
