@@ -18,6 +18,7 @@ class Sale(models.Model):
 
     class Status(models.TextChoices):
         COMPLETED = "completed", "Completed"
+        REVERSED = "reversed", "Reversed"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     receipt_number = models.CharField(
@@ -167,3 +168,7 @@ class CashOutEntry(models.Model):
 
     def __str__(self):
         return f"{self.get_kind_display()} - {self.amount}"
+
+# Explicit model registration for cash-book and sale-reversal migrations.
+from .cash_book_models import CashCount, CashAdjustment
+from .sales_reversal_models import SaleReversal

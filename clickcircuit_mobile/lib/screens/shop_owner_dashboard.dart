@@ -8,7 +8,10 @@ import '../services/transaction_sync_service.dart';
 import '../utils/clickcircuit_formatters.dart';
 import 'branch_licensing_screen.dart';
 import 'branch_manager_pos_screen.dart';
+import 'branch_stock_receiving_screen.dart';
 import 'business_reports_screen.dart';
+import 'cash_book_screen.dart';
+import 'sales_records_screen.dart';
 import 'cash_out_screen.dart';
 import 'creditors_screen.dart';
 import 'login_screen.dart';
@@ -306,6 +309,20 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
     }
   }
 
+  Future<void> _openOwnerStockReceiving() async {
+    final branch = await _chooseOperationalBranch();
+    if (branch == null || !mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => BranchStockReceivingScreen(
+          token: _token,
+          branchId: branch['id'].toString(),
+          branchName: branch['name']?.toString() ?? 'Branch',
+        ),
+      ),
+    );
+  }
+
   Future<void> _openOwnerCashOut() async {
     final branch = await _chooseOperationalBranch();
     if (branch == null || !mounted) return;
@@ -313,6 +330,21 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
       MaterialPageRoute<void>(
         builder: (_) =>
             CashOutScreen(token: _token, branchId: branch['id'].toString()),
+      ),
+    );
+    if (mounted) _loadTodaySales();
+  }
+
+  Future<void> _openOwnerCashBook() async {
+    final branch = await _chooseOperationalBranch();
+    if (branch == null || !mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => CashBookScreen(
+          token: _token,
+          branchId: branch['id'].toString(),
+          branchName: branch['name']?.toString() ?? 'Branch',
+        ),
       ),
     );
     if (mounted) _loadTodaySales();
@@ -1331,6 +1363,73 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
     return 'Sales less cost of goods sold and expenses';
   }
 
+  // The daily summary endpoint returns cash_sales_total and total_sales.
+  // Credit sales are the remaining completed sales, not creditor repayments.
+  // Work in cents to avoid floating-point subtraction errors in money totals.
+  int? _salesAmountInCents(dynamic value) {
+    final text = value?.toString().trim() ?? '';
+    final match = RegExp(r'^(-?)(\d+)(?:\.(\d{1,2}))?$').firstMatch(text);
+    if (match == null) return null;
+
+    final units = int.tryParse(match.group(2)!);
+    final decimals = int.tryParse((match.group(3) ?? '').padRight(2, '0'));
+    if (units == null || decimals == null) return null;
+    final cents = units * 100 + decimals;
+    return match.group(1) == '-' ? -cents : cents;
+  }
+
+  String _cashSalesTodayDisplay() {
+    final sales = _todaySales;
+    if (_todaySalesLoading) return 'Loading';
+    if (sales == null) return 'Unavailable';
+    final cashCents = _salesAmountInCents(sales['cash_sales_total']);
+    if (cashCents == null) return 'Unavailable';
+    return ClickCircuitFormatters.money(cashCents / 100);
+  }
+
+  String _creditSalesTodayDisplay() {
+    final sales = _todaySales;
+    if (_todaySalesLoading) return 'Loading';
+    if (sales == null) return 'Unavailable';
+    final totalCents = _salesAmountInCents(sales['total_sales']);
+    final cashCents = _salesAmountInCents(sales['cash_sales_total']);
+    if (totalCents == null || cashCents == null) return 'Unavailable';
+    return ClickCircuitFormatters.money((totalCents - cashCents) / 100);
+  }
+
+  // Do not use cash_balance_change for available cash: it only measures
+  // today's reported movements. A true cash-on-hand balance must be supplied
+  // by the server after accounting for opening balances and all cash entries.
+  String _cashAvailableNowDisplay() {
+    if (_todaySalesLoading) return 'Loading';
+    if (_todaySalesError == 'Showing saved daily totals') return 'Offline';
+    final summary = _todaySales;
+    if (summary == null) return 'Unavailable';
+    final cents = _salesAmountInCents(summary['cash_available_now']);
+    if (cents == null) return 'Not tracked';
+    return ClickCircuitFormatters.money(cents / 100);
+  }
+
+  String _cashAvailableNowExplanation() {
+    if (_todaySalesLoading) return 'Loading financial figures';
+    if (_todaySalesError == 'Showing saved daily totals') {
+      return 'Connect to refresh current cash';
+    }
+    if (_todaySales == null) return 'Unable to load financial summary';
+    if (_salesAmountInCents(_todaySales?['cash_available_now']) == null) {
+      return 'Tap to count cash in each branch';
+    }
+    return 'Server-tracked; excludes unsynced cash. Tap to reconcile';
+  }
+
+  String _reportedCashMovementToday() {
+    if (_todaySalesLoading) return 'Loading';
+    if (_todaySales == null) return 'Unavailable';
+    final cents = _salesAmountInCents(_todaySales?['cash_balance_change']);
+    if (cents == null) return 'Unavailable';
+    return ClickCircuitFormatters.money(cents / 100);
+  }
+
   Widget _buildTodayFinancialOverview() {
     final now = DateTime.now();
     final today =
@@ -1378,17 +1477,19 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                 _buildFinancialMetric(
                   width: cardWidth,
                   icon: Icons.point_of_sale_rounded,
-                  title: 'Sales today',
+                  title: 'Cash sales today',
                   color: const Color(0xFF067647),
-                  value: _todaySalesLoading
-                      ? 'Loading'
-                      : _todaySales == null
-                      ? 'Unavailable'
-                      : ClickCircuitFormatters.money(
-                          _todaySales?['total_sales'],
-                        ),
-                  footer:
-                      '${_todaySales?['transaction_count'] ?? 0} completed sales',
+                  value: _cashSalesTodayDisplay(),
+                  footer: 'Cash checkout sales only',
+                  onTap: () => setState(() => _selectedSection = 3),
+                ),
+                _buildFinancialMetric(
+                  width: cardWidth,
+                  icon: Icons.receipt_long_outlined,
+                  title: 'Credit sales today',
+                  color: const Color(0xFFB54708),
+                  value: _creditSalesTodayDisplay(),
+                  footer: 'New credit sales; excludes repayments',
                   onTap: () => setState(() => _selectedSection = 3),
                 ),
                 _buildFinancialMetric(
@@ -1443,17 +1544,21 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                 ),
                 _buildFinancialMetric(
                   width: cardWidth,
-                  icon: Icons.calculate_outlined,
-                  title: 'Cash balance change',
+                  icon: Icons.account_balance_wallet_outlined,
+                  title: 'Cash Available Now',
                   color: primaryBlue,
-                  value: _todaySalesLoading
-                      ? 'Loading'
-                      : _todaySales == null
-                      ? 'Unavailable'
-                      : ClickCircuitFormatters.money(
-                          _todaySales?['cash_balance_change'],
-                        ),
-                  footer: 'Cash sales + repayments - expenses - drawings',
+                  value: _cashAvailableNowDisplay(),
+                  footer: _cashAvailableNowExplanation(),
+                  onTap: _openOwnerCashBook,
+                ),
+                _buildFinancialMetric(
+                  width: cardWidth,
+                  icon: Icons.calculate_outlined,
+                  title: "Today's reported cash movement",
+                  color: primaryBlue,
+                  value: _reportedCashMovementToday(),
+                  footer:
+                      'Cash sales + cash repayments - expenses - drawings + manual cash adjustments',
                 ),
               ],
             );
@@ -1630,6 +1735,28 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                   width: width,
                   height: 165,
                   child: _buildFeatureCard(
+                    icon: Icons.receipt_long_outlined,
+                    title: 'Sales Records',
+                    description:
+                        'View cash and credit sales, filter by item and date, and reverse a sale.',
+                    color: const Color(0xFF0D9488),
+                    onTap: () async {
+                      await Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => SalesRecordsScreen(token: _token),
+                        ),
+                      );
+                      if (mounted) {
+                        _loadTodaySales();
+                        _loadTodayRepayments();
+                      }
+                    },
+                  ),
+                ),
+                SizedBox(
+                  width: width,
+                  height: 165,
+                  child: _buildFeatureCard(
                     icon: Icons.payments_outlined,
                     title: 'Expenses & Drawings',
                     description: 'Record cash expenses and owner drawings.',
@@ -1684,6 +1811,17 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                     description: 'Manage your product catalogue and inventory.',
                     color: const Color(0xFFD97706),
                     onTap: _openProducts,
+                  ),
+                ),
+                SizedBox(
+                  width: width,
+                  height: 165,
+                  child: _buildFeatureCard(
+                    icon: Icons.inventory_2_outlined,
+                    title: 'Stock Receiving',
+                    description: 'Receive new stock into a selected branch.',
+                    color: const Color(0xFF067647),
+                    onTap: _openOwnerStockReceiving,
                   ),
                 ),
                 SizedBox(

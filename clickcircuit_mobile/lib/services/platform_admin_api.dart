@@ -5,7 +5,7 @@ import 'package:http/http.dart' as http;
 class PlatformAdminApi {
   static const String baseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'http://10.62.92.205:8000',
+    defaultValue: 'https://clickcircuit.pythonanywhere.com',
   );
 
   static Future<Map<String, dynamic>> _get(

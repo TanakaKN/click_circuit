@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
 import '../services/offline_store.dart';
 import '../services/platform_admin_api.dart';
+import '../services/sales_records_api.dart';
 
 class BusinessReportsScreen extends StatefulWidget {
   final String token;
@@ -24,10 +26,19 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
   bool _loading = true;
   String? _error;
   Map<String, dynamic> _report = {};
+
+  // A live cash position is intentionally separate from the date-filtered
+  // business report: it comes from today's server cash-book summary.
+  Map<String, dynamic>? _liveCash;
+  bool _liveCashLoading = true;
+  String? _liveCashError;
+  int _cashRefreshSequence = 0;
   int _section = 0;
   String _period = 'month';
   List<Map<String, dynamic>> _receipts = [];
   String? _receiptsError;
+  List<Map<String, dynamic>> _reversals = [];
+  String? _reversalsError;
   List<Map<String, dynamic>> _adjustments = [];
   String? _adjustmentsError;
   final TextEditingController _stockSearch = TextEditingController();
@@ -41,6 +52,7 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
     'Drawings',
     'Stock receiving',
     'Stock adjustments',
+    'Sales reversals',
   ];
 
   @override
@@ -73,6 +85,116 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
 
   String _money(dynamic value) => 'USD ${_number(value).toStringAsFixed(2)}';
 
+  String _liveCashDisplay() {
+    if (_liveCashLoading) return 'Updating…';
+    if (_liveCashError != null || _liveCash == null) return 'Unavailable';
+
+    // Never show a partial shop total as if all branches were counted.
+    final status = _liveCash!['cash_available_status']?.toString();
+    if (status == 'partial') return 'Counts needed';
+    if (status == 'not_counted') return 'Not counted';
+    if (status == 'no_active_branches') return 'No branches';
+    if (status != 'tracked') return 'Unavailable';
+
+    final value = _liveCash!['cash_available_now'];
+    final amount = double.tryParse(value?.toString() ?? '');
+    if (amount == null || !amount.isFinite) return 'Unavailable';
+    return _money(amount);
+  }
+
+  Widget _liveCashExplanation() {
+    String description;
+    if (_liveCashLoading) {
+      description = 'Refreshing the live cash position from your server…';
+    } else if (_liveCashError != null) {
+      description =
+          'Unable to verify current cash. Check your connection and refresh. '
+          'No cached balance is displayed.';
+    } else {
+      final status = _liveCash?['cash_available_status']?.toString() ?? '';
+      final missing = _liveCash?['cash_uncounted_branch_ids'];
+      final missingCount = missing is List ? missing.length : 0;
+      if (status == 'tracked' && _liveCash?['cash_available_now'] != null) {
+        description =
+            'Live across active branches, based on counted cash plus '
+            'synchronized cash sales, cash repayments, expenses, drawings and '
+            'cash adjustments. Excludes pending offline transactions and '
+            'non-cash payments.';
+      } else if (status == 'partial') {
+        description =
+            '$missingCount active '
+            '${missingCount == 1 ? 'branch still needs' : 'branches still need'} '
+            'a cash count. The combined balance is hidden until all are counted.';
+      } else if (status == 'not_counted') {
+        description =
+            'Record a cash count for each active branch from the Shop '
+            'Owner dashboard to start tracking cash on hand.';
+      } else if (status == 'no_active_branches') {
+        description = 'Add an active branch before tracking available cash.';
+      } else {
+        description = 'The server has not returned a verified cash position.';
+      }
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(2, 2, 2, 2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.info_outline, size: 16, color: _muted),
+          const SizedBox(width: 7),
+          Expanded(
+            child: Text(
+              'Live cash on hand is not affected by the report date filter. '
+              '$description',
+              style: const TextStyle(color: _muted, fontSize: 11, height: 1.35),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _refreshLiveCash() async {
+    final sequence = ++_cashRefreshSequence;
+    if (!mounted) return;
+    setState(() {
+      _liveCashLoading = true;
+      _liveCashError = null;
+      _liveCash = null;
+    });
+    try {
+      final result = await PlatformAdminApi.getDailySalesSummary(
+        token: widget.token,
+      );
+      if (!mounted || sequence != _cashRefreshSequence) return;
+      setState(() {
+        _liveCash = result;
+        _liveCashLoading = false;
+      });
+    } catch (error) {
+      if (!mounted || sequence != _cashRefreshSequence) return;
+      setState(() {
+        _liveCashError = error.toString();
+        _liveCashLoading = false;
+        _liveCash = null;
+      });
+    }
+  }
+
+  // Stock movement quantities use whole-number display in reports only.
+  // Inventory balances in storage/API are not rounded or changed.
+  String _stockQuantity(dynamic value) {
+    final quantity = num.tryParse(value?.toString() ?? '');
+    if (quantity == null || !quantity.isFinite) return '—';
+    return quantity.toStringAsFixed(0);
+  }
+
+  String _signedStockQuantity(dynamic value) {
+    final quantity = num.tryParse(value?.toString() ?? '');
+    if (quantity == null || !quantity.isFinite) return '—';
+    return '${quantity > 0 ? '+' : ''}${quantity.toStringAsFixed(0)}';
+  }
+
   List<Map<String, dynamic>> _rows(String key) {
     final value = _report[key];
     if (value is! List) return [];
@@ -81,6 +203,9 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
 
   Future<void> _loadReport() async {
     if (!mounted) return;
+    // Refresh separately: a failed cash request must not hide historical
+    // reports, and an offline report must not display stale cash as live.
+    unawaited(_refreshLiveCash());
     setState(() {
       _loading = true;
       _error = null;
@@ -128,6 +253,24 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
       } catch (error) {
         adjustmentsError = error.toString().replaceFirst('Exception: ', '');
       }
+      List<Map<String, dynamic>> reversals = [];
+      String? reversalsError;
+      try {
+        final reversalResult = await SalesRecordsApi.getReversals(
+          token: widget.token,
+          startDate: _dateParam(_startDate),
+          endDate: _dateParam(_endDate),
+        );
+        final raw = reversalResult['results'];
+        if (raw is List) {
+          reversals = raw
+              .whereType<Map>()
+              .map((item) => Map<String, dynamic>.from(item))
+              .toList();
+        }
+      } catch (error) {
+        reversalsError = error.toString().replaceFirst('Exception: ', '');
+      }
       await OfflineStore.saveSnapshot(_cacheKey, result);
       if (!mounted) return;
       setState(() {
@@ -136,6 +279,8 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
         _receiptsError = receiptsError;
         _adjustments = adjustments;
         _adjustmentsError = adjustmentsError;
+        _reversals = reversals;
+        _reversalsError = reversalsError;
         _loading = false;
       });
     } catch (error) {
@@ -280,14 +425,15 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
   }
 
   Widget _stockNameSearch() {
-    if (_section != 6 && _section != 7) return const SizedBox.shrink();
+    if (_section != 6 && _section != 7 && _section != 8)
+      return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: TextField(
         controller: _stockSearch,
         onChanged: (_) => setState(() {}),
         decoration: InputDecoration(
-          labelText: 'Filter history by stock name',
+          labelText: 'Filter history by item name',
           prefixIcon: const Icon(Icons.search),
           suffixIcon: _stockSearch.text.isEmpty
               ? null
@@ -306,6 +452,71 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
 
   Widget _buildRows() {
     final search = _stockSearch.text.trim().toLowerCase();
+    if (_section == 8) {
+      if (_reversalsError != null) {
+        return Text(
+          'Unable to load sales reversals: $_reversalsError',
+          style: const TextStyle(color: Color(0xFFB42318)),
+        );
+      }
+      final records = _reversals.where((record) {
+        if (search.isEmpty) return true;
+        final items = record['items'];
+        if (items is! List) return false;
+        return items.whereType<Map>().any(
+          (item) =>
+              (item['name']?.toString() ?? '').toLowerCase().contains(search),
+        );
+      }).toList();
+      if (records.isEmpty) {
+        return const Padding(
+          padding: EdgeInsets.symmetric(vertical: 28),
+          child: Text(
+            'No sales reversals for the selected dates and item name.',
+          ),
+        );
+      }
+      return Column(
+        children: records.map((r) {
+          final reversedAt = DateTime.tryParse(
+            '${r['reversed_at']}',
+          )?.toLocal();
+          final when = reversedAt == null
+              ? ''
+              : '${_dateLabel(reversedAt)} ${reversedAt.hour.toString().padLeft(2, '0')}:${reversedAt.minute.toString().padLeft(2, '0')}';
+          final itemList = r['items'];
+          final productNames = itemList is List
+              ? itemList
+                    .whereType<Map>()
+                    .map(
+                      (item) =>
+                          '${item['name']} × ${_stockQuantity(item['quantity'])}',
+                    )
+                    .join(', ')
+              : '';
+          return Card(
+            child: ListTile(
+              isThreeLine: true,
+              leading: const Icon(Icons.undo_rounded, color: Color(0xFFB42318)),
+              title: Text('Reversed sale · ${r['receipt_number'] ?? ''}'),
+              subtitle: Text(
+                [
+                  '${r['branch_name'] ?? ''} · ${r['payment_method'] ?? ''} · $when',
+                  'Items returned: $productNames',
+                  'By ${r['reversed_by'] ?? ''} · Reason: ${r['reason'] ?? ''}',
+                  'Cash refunded: ${_money(r['cash_refund'])} · Credit reversed: ${_money(r['creditor_debit_reversed'])}',
+                ].join('\n'),
+              ),
+              trailing: Text(
+                _money(r['sale_total']),
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+          );
+        }).toList(),
+      );
+    }
+
     if (_section == 7) {
       if (_adjustmentsError != null) {
         return Text(
@@ -336,19 +547,23 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
               ? ''
               : '${date.toLocal().day}/${date.toLocal().month}/${date.toLocal().year}';
           final delta = _number(r['quantity_change']);
-          final changeText =
-              '${delta > 0 ? '+' : ''}${r['quantity_change'] ?? '0'}';
+          final changeText = _signedStockQuantity(r['quantity_change']);
           final reference = (r['reference']?.toString() ?? '').trim();
           final notes = (r['notes']?.toString() ?? '').trim();
+          final isReversedStock = notes.startsWith('[SALE_REVERSAL]');
           return Card(
             child: ListTile(
               isThreeLine: true,
-              title: Text(r['product_name']?.toString() ?? 'Product'),
+              title: Text(
+                isReversedStock
+                    ? 'Stock reversed · ${r['product_name'] ?? 'Product'}'
+                    : r['product_name']?.toString() ?? 'Product',
+              ),
               subtitle: Text(
                 [
                   r['branch_name']?.toString() ?? '',
                   'By ${r['performed_by'] ?? 'Unknown'} · $when',
-                  'Before ${r['quantity_before'] ?? '-'} → After ${r['quantity_after'] ?? '-'}',
+                  'Before ${_stockQuantity(r['quantity_before'])} → After ${_stockQuantity(r['quantity_after'])}',
                   if (reference.isNotEmpty) 'Ref: $reference',
                   if (notes.isNotEmpty) 'Notes: $notes',
                 ].join('\n'),
@@ -410,11 +625,11 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
                       if (supplier.isNotEmpty) 'Supplier: $supplier',
                       if (reference.isNotEmpty) 'Ref: $reference',
                       'By ${r['received_by'] ?? 'Unknown'} · $when',
-                      'Before ${r['quantity_before'] ?? '-'} → After ${r['quantity_after'] ?? '-'}',
+                      'Before ${_stockQuantity(r['quantity_before'])} → After ${_stockQuantity(r['quantity_after'])}',
                     ].join('\n'),
                   ),
                   trailing: Text(
-                    '+${r['quantity_received'] ?? '0'}',
+                    '+${_stockQuantity(r['quantity_received'])}',
                     style: const TextStyle(
                       fontWeight: FontWeight.bold,
                       color: Color(0xFF067647),
@@ -445,7 +660,7 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
       2 => _rows('products').map(
         (row) => _reportRow(
           title: row['product_name']?.toString() ?? 'Product',
-          subtitle: '${row['quantity_sold'] ?? 0} units sold',
+          subtitle: '${_stockQuantity(row['quantity_sold'])} units sold',
           trailing: _money(row['sales_total']),
         ),
       ),
@@ -818,14 +1033,17 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
                           : const Color(0xFFB54708),
                     ),
                     _metric(
-                      label: 'Cash balance change',
-                      value: _money(summary['cash_balance_change']),
-                      icon: Icons.payments_outlined,
+                      label: 'Live cash on hand',
+                      value: _liveCashDisplay(),
+                      icon: Icons.account_balance_wallet_outlined,
+                      color: const Color(0xFF067647),
                     ),
                   ],
                 );
               },
             ),
+            const SizedBox(height: 8),
+            _liveCashExplanation(),
             const SizedBox(height: 12),
             _inventoryValuation(),
             if (!profitComplete)

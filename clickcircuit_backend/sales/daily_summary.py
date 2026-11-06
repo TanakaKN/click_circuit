@@ -12,6 +12,8 @@ from shops.models import Branch, BranchStaffAssignment, Shop
 from .models import CashOutCategory
 
 from .models import CashOutEntry, Sale, SaleItem
+from .cash_book import get_cash_available_summary
+from .cash_book_models import CashAdjustment
 
 
 class DailySalesSummaryView(APIView):
@@ -111,6 +113,29 @@ class DailySalesSummaryView(APIView):
             total=Sum("amount"),
         )["total"] or Decimal("0.00")
 
+        cash_repayment_total = repayments.filter(payment_method="cash").aggregate(
+            total=Sum("amount"),
+        )["total"] or Decimal("0.00")
+        manual_cash_movements = CashAdjustment.objects.filter(
+            branch__shop=shop, occurred_at__date=today,
+        )
+        if role in ("branchmanager", "teller"):
+            manual_cash_movements = manual_cash_movements.filter(branch=branch)
+        elif branch_id:
+            manual_cash_movements = manual_cash_movements.filter(branch_id=branch_id)
+        manual_cash_in = manual_cash_movements.filter(
+            direction=CashAdjustment.Direction.IN
+        ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+        manual_cash_out = manual_cash_movements.filter(
+            direction=CashAdjustment.Direction.OUT
+        ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+
+        cash_position = get_cash_available_summary(
+            shop,
+            branch=branch if role in ("branchmanager", "teller") else None,
+            branch_id=branch_id if role == "shopowner" else None,
+        )
+
         items = SaleItem.objects.filter(sale__in=today_sales)
         item_totals = items.aggregate(
             item_count=Count("id"),
@@ -139,11 +164,20 @@ class DailySalesSummaryView(APIView):
                 "transaction_count": summary["transaction_count"],
                 "expense_total": str(expense_total),
                 "drawing_total": str(drawing_total),
-                "cash_sales_total": str(cash_sales),
+                "cash_sales_total": str(cash_sales.quantize(Decimal("0.01"))),
                 "creditor_repayments": str(repayment_total),
+                "cash_repayments_total": str(cash_repayment_total),
+                "cash_adjustments_in": str(manual_cash_in),
+                "cash_adjustments_out": str(manual_cash_out),
                 "cash_balance_change": str(
-                    cash_sales + repayment_total - expense_total - drawing_total
+                    cash_sales + cash_repayment_total - expense_total
+                    - drawing_total + manual_cash_in - manual_cash_out
                 ),
+                # Null until each requested active branch has an owner cash count.
+                "cash_available_now": cash_position["cash_available_now"],
+                "cash_available_status": cash_position["cash_available_status"],
+                "cash_available_as_of": cash_position["cash_available_as_of"],
+                "cash_uncounted_branch_ids": cash_position["cash_uncounted_branch_ids"],
                 "gross_profit": str(gross_profit) if gross_profit is not None else None,
                 "net_profit": str(net_profit) if net_profit is not None else None,
                 "profit_data_complete": costs_complete,

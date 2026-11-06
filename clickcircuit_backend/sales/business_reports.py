@@ -13,6 +13,7 @@ from creditors.models import CreditorPayment
 from inventory.models import BranchStock
 
 from .models import CashOutCategory, CashOutEntry, Sale, SaleItem
+from .cash_book_models import CashAdjustment
 
 
 def _money_text(value):
@@ -117,7 +118,7 @@ class BusinessSalesReportView(APIView):
                 "product_id": str(row["product_id"]),
                 "product_name": row["product_name"],
                 "quantity_sold": str(row["quantity_sold"] or Decimal("0")),
-                "sales_total": str(row["sales_total"] or Decimal("0")),
+                "sales_total": _money_text(row["sales_total"]),
                 "cost_total": _money_text(cost_total) if cost_total is not None else None,
                 "gross_profit": (
                     _money_text((row["sales_total"] or Decimal("0")) - cost_total)
@@ -162,6 +163,27 @@ class BusinessSalesReportView(APIView):
         cash_sales_total = sales.filter(payment_method=Sale.PaymentMethod.CASH).aggregate(
             total=Sum("total")
         )["total"] or Decimal("0.00")
+
+        # Only cash repayments affect the till. All payment methods remain
+        # included in the creditor_repayments report metric below.
+        cash_repayments = payments.filter(payment_method="cash").aggregate(
+            total=Sum("amount")
+        )["total"] or Decimal("0.00")
+
+        # Manual movements also include recorded cash refunds for reversed
+        # sales where the original sale preceded a later physical cash count.
+        manual_movements = CashAdjustment.objects.filter(
+            branch__shop=shop,
+            occurred_at__date__range=(start_date, end_date),
+        )
+        if branch_id:
+            manual_movements = manual_movements.filter(branch_id=branch_id)
+        manual_cash_in = manual_movements.filter(
+            direction=CashAdjustment.Direction.IN
+        ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+        manual_cash_out = manual_movements.filter(
+            direction=CashAdjustment.Direction.OUT
+        ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
 
         category_rows = cash_outs.values(
             "kind", "category_id", "category__name"
@@ -271,7 +293,7 @@ class BusinessSalesReportView(APIView):
             "end_date": end_date.isoformat(),
             "inventory_valuation": inventory_valuation,
             "summary": {
-                "total_sales": str(sales_total),
+                "total_sales": _money_text(sales_total),
                 "transaction_count": totals["transaction_count"],
                 "cost_total": _money_text(cost_total) if cost_total is not None else None,
                 "gross_profit": (
@@ -289,7 +311,8 @@ class BusinessSalesReportView(APIView):
                 "cash_sales_total": _money_text(cash_sales_total),
                 "creditor_repayments": _money_text(repayment_total),
                 "cash_balance_change": _money_text(
-                    cash_sales_total + repayment_total - expense_total - drawing_total
+                    cash_sales_total + cash_repayments - expense_total - drawing_total
+                    + manual_cash_in - manual_cash_out
                 ),
                 "profit_data_complete": profit_complete,
             },
@@ -297,7 +320,7 @@ class BusinessSalesReportView(APIView):
                 {
                     "branch_id": str(row["branch_id"]),
                     "branch_name": row["branch__name"],
-                    "total_sales": str(row["total_sales"] or Decimal("0")),
+                    "total_sales": _money_text(row["total_sales"]),
                     "transaction_count": row["transaction_count"],
                 }
                 for row in branch_rows
@@ -306,7 +329,7 @@ class BusinessSalesReportView(APIView):
                 {
                     "user_id": row["cashier_id"],
                     "username": row["cashier__username"],
-                    "total_sales": str(row["total_sales"] or Decimal("0")),
+                    "total_sales": _money_text(row["total_sales"]),
                     "transaction_count": row["transaction_count"],
                 }
                 for row in teller_rows

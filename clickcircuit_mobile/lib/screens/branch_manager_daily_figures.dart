@@ -1,9 +1,8 @@
-
 import 'package:flutter/material.dart';
 
 import '../services/creditors_api.dart';
-import '../services/daily_summary_api.dart';
 import '../services/daily_repayments_api.dart';
+import '../services/daily_summary_api.dart';
 
 class BranchManagerDailyFigures extends StatefulWidget {
   final String token;
@@ -22,8 +21,7 @@ class BranchManagerDailyFigures extends StatefulWidget {
       _BranchManagerDailyFiguresState();
 }
 
-class _BranchManagerDailyFiguresState
-    extends State<BranchManagerDailyFigures> {
+class _BranchManagerDailyFiguresState extends State<BranchManagerDailyFigures> {
   bool _loading = true;
 
   String? _salesError;
@@ -41,9 +39,7 @@ class _BranchManagerDailyFiguresState
   }
 
   @override
-  void didUpdateWidget(
-    covariant BranchManagerDailyFigures oldWidget,
-  ) {
+  void didUpdateWidget(covariant BranchManagerDailyFigures oldWidget) {
     super.didUpdateWidget(oldWidget);
 
     if (oldWidget.token != widget.token ||
@@ -108,9 +104,7 @@ class _BranchManagerDailyFiguresState
 
   Future<_SummaryResult> _loadCreditors() async {
     try {
-      final result = await CreditorsApi.getCreditors(
-        token: widget.token,
-      );
+      final result = await CreditorsApi.getCreditors(token: widget.token);
       final creditors = result['creditors'];
       if (creditors is! List) {
         throw const FormatException('Invalid creditor list response.');
@@ -148,62 +142,73 @@ class _BranchManagerDailyFiguresState
         child: Padding(
           padding: const EdgeInsets.all(18),
           child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: Theme.of(context).textTheme.titleMedium,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(icon),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              if (_loading)
+                const LinearProgressIndicator()
+              else if (error != null)
+                Text(
+                  'Unable to load',
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                )
+              else
+                Text(
+                  amount,
+                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: amountColor,
                   ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            if (_loading)
-              const LinearProgressIndicator()
-            else if (error != null)
+              const SizedBox(height: 8),
               Text(
-                'Unable to load',
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.error,
-                ),
-              )
-            else
-              Text(
-                amount,
-                style: Theme.of(context)
-                    .textTheme
-                    .headlineSmall
-                    ?.copyWith(
-                      fontWeight: FontWeight.bold,
-                      color: amountColor,
-                    ),
+                error ?? subtitle,
+                style: Theme.of(context).textTheme.bodySmall,
               ),
-            const SizedBox(height: 8),
-            Text(
-              error ?? subtitle,
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ],
+            ],
           ),
         ),
       ),
     );
   }
 
+  // Daily sales contain both cash and credit checkouts. Creditor repayments
+  // are reported separately and must never be treated as new sales.
+  int? _amountInCents(dynamic value) {
+    final text = value?.toString().trim() ?? '';
+    final match = RegExp(r'^(-?)(\d+)(?:\.(\d{1,2}))?$').firstMatch(text);
+    if (match == null) return null;
+
+    final whole = int.tryParse(match.group(2)!);
+    final fraction = int.tryParse((match.group(3) ?? '').padRight(2, '0'));
+    if (whole == null || fraction == null) return null;
+    final cents = whole * 100 + fraction;
+    return match.group(1) == '-' ? -cents : cents;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final salesAmount = DailySummaryApi.formatMoney(
-      _sales?['total_sales'],
-    );
-
-    final salesCount = DailySummaryApi.readCount(
-      _sales?['transaction_count'],
-    );
+    final cashCents = _amountInCents(_sales?['cash_sales_total']);
+    final totalCents = _amountInCents(_sales?['total_sales']);
+    final cashSalesAmount = cashCents == null
+        ? 'Unavailable'
+        : DailySummaryApi.formatMoney(cashCents / 100);
+    final creditSalesAmount = cashCents == null || totalCents == null
+        ? 'Unavailable'
+        : DailySummaryApi.formatMoney((totalCents - cashCents) / 100);
+    final salesCount = DailySummaryApi.readCount(_sales?['transaction_count']);
 
     final repaymentsAmount = DailyRepaymentsApi.formatMoney(
       _repayments?['total_repayments'],
@@ -213,12 +218,8 @@ class _BranchManagerDailyFiguresState
       _repayments?['payment_count'],
     );
     final creditorBalance = _creditorBalance ?? 0;
-    final expenseTotal = DailySummaryApi.formatMoney(
-      _sales?['expense_total'],
-    );
-    final drawingTotal = DailySummaryApi.formatMoney(
-      _sales?['drawing_total'],
-    );
+    final expenseTotal = DailySummaryApi.formatMoney(_sales?['expense_total']);
+    final drawingTotal = DailySummaryApi.formatMoney(_sales?['drawing_total']);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -226,8 +227,10 @@ class _BranchManagerDailyFiguresState
         if (widget.branchId.trim().isEmpty)
           const Padding(
             padding: EdgeInsets.only(bottom: 10),
-            child: Text('No assigned branch ID was provided. Check the staff branch assignment.',
-              style: TextStyle(color: Colors.red)),
+            child: Text(
+              'No assigned branch ID was provided. Check the staff branch assignment.',
+              style: TextStyle(color: Colors.red),
+            ),
           ),
         Row(
           children: [
@@ -246,20 +249,35 @@ class _BranchManagerDailyFiguresState
         ),
         const SizedBox(height: 8),
         _summaryCard(
-          title: "Today's Sales",
+          title: "Today's Cash Sales",
           icon: Icons.point_of_sale,
-          amount: salesAmount,
-          subtitle: '$salesCount sales recorded today',
+          amount: cashSalesAmount,
+          subtitle: 'Cash checkout sales only',
           error: _salesError,
           onTap: widget.onSalesTap,
         ),
         const SizedBox(height: 8),
         _summaryCard(
+          title: "Today's Credit Sales",
+          icon: Icons.receipt_long_outlined,
+          amount: creditSalesAmount,
+          subtitle: 'New credit sales; excludes creditor repayments',
+          error: _salesError,
+          onTap: widget.onSalesTap,
+        ),
+        const SizedBox(height: 4),
+        if (!_loading && _salesError == null && _sales != null) ...[
+          Text(
+            '$salesCount completed sales today (cash and credit combined)',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 8),
+        ],
+        _summaryCard(
           title: 'Creditor Repayments Today',
           icon: Icons.payments_outlined,
           amount: repaymentsAmount,
-          subtitle:
-              '$repaymentsCount repayments received today',
+          subtitle: '$repaymentsCount repayments received today',
           error: _repaymentsError,
         ),
         const SizedBox(height: 8),
@@ -270,14 +288,14 @@ class _BranchManagerDailyFiguresState
           subtitle: creditorBalance > 0
               ? 'Outstanding across all creditor accounts'
               : creditorBalance < 0
-                  ? 'Net credit held for creditors'
-                  : 'No outstanding creditor balance',
+              ? 'Net credit held for creditors'
+              : 'No outstanding creditor balance',
           error: _creditorError,
           amountColor: creditorBalance > 0
               ? const Color(0xFFB42318)
               : creditorBalance < 0
-                  ? const Color(0xFF067647)
-                  : null,
+              ? const Color(0xFF067647)
+              : null,
         ),
         const SizedBox(height: 8),
         _summaryCard(
@@ -317,8 +335,5 @@ class _SummaryResult {
   final Map<String, dynamic>? data;
   final String? error;
 
-  const _SummaryResult({
-    this.data,
-    this.error,
-  });
+  const _SummaryResult({this.data, this.error});
 }

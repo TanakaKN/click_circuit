@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../services/local_auth_service.dart';
 import '../services/offline_store.dart';
 import '../services/platform_admin_api.dart';
 import '../services/transaction_sync_service.dart';
-import '../services/local_auth_service.dart';
 
 class CashOutScreen extends StatefulWidget {
   final String token;
@@ -67,10 +67,9 @@ class _CashOutScreenState extends State<CashOutScreen> {
           .whereType<Map>()
           .map((item) => Map<String, dynamic>.from(item))
           .toList();
-      await OfflineStore.saveSnapshot(
-        'cash-out-categories',
-        {'categories': categories},
-      );
+      await OfflineStore.saveSnapshot('cash-out-categories', {
+        'categories': categories,
+      });
       if (!mounted) return;
       setState(() {
         _categories = categories;
@@ -88,7 +87,8 @@ class _CashOutScreenState extends State<CashOutScreen> {
             .toList();
         setState(() {
           _categories = categories;
-          _selectedCategoryId = _visibleCategories.firstOrNull?['id']?.toString();
+          _selectedCategoryId = _visibleCategories.firstOrNull?['id']
+              ?.toString();
           _loading = false;
         });
       } else {
@@ -101,52 +101,17 @@ class _CashOutScreenState extends State<CashOutScreen> {
   }
 
   Future<void> _addCategory() async {
-    final controller = TextEditingController();
-    var kind = 'expense';
+    if (_saving) return;
+
+    // The dialog owns its text controller so it is disposed only after the
+    // dialog widget is removed, not while its closing animation is running.
     final values = await showDialog<List<String>>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Add cash-out category'),
-          content: SizedBox(
-            width: 420,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'expense', label: Text('Expense')),
-                    ButtonSegment(value: 'drawing', label: Text('Drawing')),
-                  ],
-                  selected: {kind},
-                  onSelectionChanged: (value) =>
-                      setDialogState(() => kind = value.first),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: controller,
-                  autofocus: true,
-                  decoration: const InputDecoration(labelText: 'Category name'),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
-            FilledButton(
-              onPressed: () {
-                if (controller.text.trim().isNotEmpty) {
-                  Navigator.pop(dialogContext, [kind, controller.text.trim()]);
-                }
-              },
-              child: const Text('Add category'),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => const _AddCashOutCategoryDialog(),
     );
-    controller.dispose();
-    if (values == null || !mounted) return;
+
+    if (!mounted || values == null) return;
+
     setState(() => _saving = true);
     try {
       await PlatformAdminApi.createCashOutCategory(
@@ -154,11 +119,20 @@ class _CashOutScreenState extends State<CashOutScreen> {
         kind: values[0],
         name: values[1],
       );
+      if (!mounted) return;
+
       await _loadCategories();
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Cash-out category created.')),
+      );
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(error.toString().replaceFirst('Exception: ', ''))),
+          SnackBar(
+            content: Text(error.toString().replaceFirst('Exception: ', '')),
+          ),
         );
       }
     } finally {
@@ -229,15 +203,19 @@ class _CashOutScreenState extends State<CashOutScreen> {
       _notesController.clear();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(queuedOffline
-              ? 'Saved offline and pending sync.'
-              : '${_kind == 'expense' ? 'Expense' : 'Drawing'} recorded.'),
+          content: Text(
+            queuedOffline
+                ? 'Saved offline and pending sync.'
+                : '${_kind == 'expense' ? 'Expense' : 'Drawing'} recorded.',
+          ),
         ),
       );
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(error.toString().replaceFirst('Exception: ', ''))),
+          SnackBar(
+            content: Text(error.toString().replaceFirst('Exception: ', '')),
+          ),
         );
       }
     } finally {
@@ -247,7 +225,9 @@ class _CashOutScreenState extends State<CashOutScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final title = widget.manageCategoriesOnly ? 'Cash-out categories' : 'Expenses and drawings';
+    final title = widget.manageCategoriesOnly
+        ? 'Cash-out categories'
+        : 'Expenses and drawings';
     return Scaffold(
       appBar: AppBar(
         title: Text(title),
@@ -270,17 +250,26 @@ class _CashOutScreenState extends State<CashOutScreen> {
         child: _loading
             ? const Center(child: CircularProgressIndicator())
             : _error != null && _categories.isEmpty
-                ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!, textAlign: TextAlign.center)))
-                : widget.manageCategoriesOnly
-                    ? _categoryList()
-                    : _entryForm(),
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(_error!, textAlign: TextAlign.center),
+                ),
+              )
+            : widget.manageCategoriesOnly
+            ? _categoryList()
+            : _entryForm(),
       ),
     );
   }
 
   Widget _categoryList() {
     if (_categories.isEmpty) {
-      return const Center(child: Text('No categories configured. Add an expense or drawing category.'));
+      return const Center(
+        child: Text(
+          'No categories configured. Add an expense or drawing category.',
+        ),
+      );
     }
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -290,19 +279,29 @@ class _CashOutScreenState extends State<CashOutScreen> {
             padding: const EdgeInsets.only(top: 8, bottom: 8),
             child: Text(
               kind == 'expense' ? 'Expenses' : 'Drawings',
-              style: const TextStyle(color: _ink, fontWeight: FontWeight.w700, fontSize: 17),
+              style: const TextStyle(
+                color: _ink,
+                fontWeight: FontWeight.w700,
+                fontSize: 17,
+              ),
             ),
           ),
-          ..._categories.where((item) => item['kind'] == kind).map((item) => Card(
-                elevation: 0,
-                child: ListTile(
-                  leading: Icon(
-                    kind == 'expense' ? Icons.receipt_long_outlined : Icons.account_balance_wallet_outlined,
-                    color: kind == 'expense' ? _orange : _red,
+          ..._categories
+              .where((item) => item['kind'] == kind)
+              .map(
+                (item) => Card(
+                  elevation: 0,
+                  child: ListTile(
+                    leading: Icon(
+                      kind == 'expense'
+                          ? Icons.receipt_long_outlined
+                          : Icons.account_balance_wallet_outlined,
+                      color: kind == 'expense' ? _orange : _red,
+                    ),
+                    title: Text(item['name']?.toString() ?? 'Category'),
                   ),
-                  title: Text(item['name']?.toString() ?? 'Category'),
                 ),
-              )),
+              ),
         ],
       ],
     );
@@ -315,20 +314,32 @@ class _CashOutScreenState extends State<CashOutScreen> {
       children: [
         SegmentedButton<String>(
           segments: const [
-            ButtonSegment(value: 'expense', label: Text('Expense'), icon: Icon(Icons.receipt_long_outlined)),
-            ButtonSegment(value: 'drawing', label: Text('Drawing'), icon: Icon(Icons.account_balance_wallet_outlined)),
+            ButtonSegment(
+              value: 'expense',
+              label: Text('Expense'),
+              icon: Icon(Icons.receipt_long_outlined),
+            ),
+            ButtonSegment(
+              value: 'drawing',
+              label: Text('Drawing'),
+              icon: Icon(Icons.account_balance_wallet_outlined),
+            ),
           ],
           selected: {_kind},
           onSelectionChanged: (selection) {
             setState(() {
               _kind = selection.first;
-              _selectedCategoryId = _visibleCategories.firstOrNull?['id']?.toString();
+              _selectedCategoryId = _visibleCategories.firstOrNull?['id']
+                  ?.toString();
             });
           },
         ),
         const SizedBox(height: 16),
         DropdownButtonFormField<String>(
-          initialValue: categories.any((item) => item['id']?.toString() == _selectedCategoryId)
+          initialValue:
+              categories.any(
+                (item) => item['id']?.toString() == _selectedCategoryId,
+              )
               ? _selectedCategoryId
               : null,
           decoration: InputDecoration(
@@ -337,22 +348,31 @@ class _CashOutScreenState extends State<CashOutScreen> {
                 ? null
                 : const Icon(Icons.expand_more),
           ),
-          items: categories.map((item) => DropdownMenuItem(
-                value: item['id']?.toString(),
-                child: Text(item['name']?.toString() ?? 'Category'),
-              )).toList(),
+          items: categories
+              .map(
+                (item) => DropdownMenuItem(
+                  value: item['id']?.toString(),
+                  child: Text(item['name']?.toString() ?? 'Category'),
+                ),
+              )
+              .toList(),
           onChanged: (value) => setState(() => _selectedCategoryId = value),
         ),
         if (categories.isEmpty)
           const Padding(
             padding: EdgeInsets.only(top: 8),
-            child: Text('The shop owner must configure categories before cash-outs can be recorded.'),
+            child: Text(
+              'The shop owner must configure categories before cash-outs can be recorded.',
+            ),
           ),
         const SizedBox(height: 14),
         TextField(
           controller: _amountController,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: const InputDecoration(labelText: 'Amount', prefixText: 'USD '),
+          decoration: const InputDecoration(
+            labelText: 'Amount',
+            prefixText: 'USD ',
+          ),
         ),
         const SizedBox(height: 14),
         TextField(
@@ -364,9 +384,94 @@ class _CashOutScreenState extends State<CashOutScreen> {
         FilledButton.icon(
           onPressed: _saving || categories.isEmpty ? null : _submit,
           icon: _saving
-              ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+              ? const SizedBox.square(
+                  dimension: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
               : const Icon(Icons.check),
-          label: Text(_saving ? 'Saving' : 'Record ${_kind == 'expense' ? 'expense' : 'drawing'}'),
+          label: Text(
+            _saving
+                ? 'Saving'
+                : 'Record ${_kind == 'expense' ? 'expense' : 'drawing'}',
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// Keeping the input controller inside the dialog fixes the Flutter error that
+// can happen when showDialog completes before its exit animation has finished.
+class _AddCashOutCategoryDialog extends StatefulWidget {
+  const _AddCashOutCategoryDialog();
+
+  @override
+  State<_AddCashOutCategoryDialog> createState() =>
+      _AddCashOutCategoryDialogState();
+}
+
+class _AddCashOutCategoryDialogState extends State<_AddCashOutCategoryDialog> {
+  final _nameController = TextEditingController();
+  String _kind = 'expense';
+  bool _closing = false;
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  void _close([List<String>? result]) {
+    if (_closing) return;
+    _closing = true;
+    Navigator.of(context, rootNavigator: true).pop(result);
+  }
+
+  void _add() {
+    final name = _nameController.text.trim();
+    if (name.isEmpty) return;
+    _close([_kind, name]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add cash-out category'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'expense', label: Text('Expense')),
+                  ButtonSegment(value: 'drawing', label: Text('Drawing')),
+                ],
+                selected: {_kind},
+                onSelectionChanged: (value) {
+                  setState(() => _kind = value.first);
+                },
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _nameController,
+                autofocus: true,
+                textCapitalization: TextCapitalization.sentences,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => _add(),
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(labelText: 'Category name'),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => _close(), child: const Text('Cancel')),
+        FilledButton(
+          onPressed: _nameController.text.trim().isEmpty ? null : _add,
+          child: const Text('Add category'),
         ),
       ],
     );
