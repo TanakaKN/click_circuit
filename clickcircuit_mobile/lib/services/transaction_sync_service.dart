@@ -10,12 +10,14 @@ import 'package:workmanager/workmanager.dart';
 import 'offline_store.dart';
 import 'local_auth_service.dart';
 import 'platform_admin_api.dart';
+import 'app_error_handler.dart';
 
 class TransactionSyncService {
   TransactionSyncService._();
 
   static Timer? _timer;
-  static StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
+  static StreamSubscription<List<ConnectivityResult>>?
+  _connectivitySubscription;
   static String _interval = 'manual';
   static bool _syncing = false;
   static String? lastError;
@@ -41,31 +43,31 @@ class TransactionSyncService {
           defaultTargetPlatform == TargetPlatform.iOS);
 
   static Duration? _durationFor(String interval) => switch (interval) {
-        '30_seconds' => const Duration(seconds: 30),
-        '2_minutes' => const Duration(minutes: 2),
-        '5_minutes' => const Duration(minutes: 5),
-        '15_minutes' => const Duration(minutes: 15),
-        '30_minutes' => const Duration(minutes: 30),
-        '1_hour' => const Duration(hours: 1),
-        '1_day' => const Duration(days: 1),
-        '7_days' => const Duration(days: 7),
-        '30_days' => const Duration(days: 30),
-        _ => null,
-      };
+    '30_seconds' => const Duration(seconds: 30),
+    '2_minutes' => const Duration(minutes: 2),
+    '5_minutes' => const Duration(minutes: 5),
+    '15_minutes' => const Duration(minutes: 15),
+    '30_minutes' => const Duration(minutes: 30),
+    '1_hour' => const Duration(hours: 1),
+    '1_day' => const Duration(days: 1),
+    '7_days' => const Duration(days: 7),
+    '30_days' => const Duration(days: 30),
+    _ => null,
+  };
 
   static Future<void> configure({
     required String token,
     required String interval,
   }) async {
     _timer?.cancel();
-    _connectivitySubscription ??= Connectivity().onConnectivityChanged.listen(
-      (results) {
-        if (_interval == 'instant' &&
-            results.any((result) => result != ConnectivityResult.none)) {
-          unawaited(syncPending());
-        }
-      },
-    );
+    _connectivitySubscription ??= Connectivity().onConnectivityChanged.listen((
+      results,
+    ) {
+      if (_interval == 'instant' &&
+          results.any((result) => result != ConnectivityResult.none)) {
+        unawaited(syncPending());
+      }
+    });
     if (_supportsBackgroundTasks) {
       await Workmanager().cancelByUniqueName('clickcircuit-periodic-sync');
     }
@@ -79,8 +81,7 @@ class TransactionSyncService {
     final duration = _durationFor(_interval);
     if (duration != null) {
       _timer = Timer.periodic(duration, (_) => syncPending());
-        if (_supportsBackgroundTasks &&
-          duration >= const Duration(minutes: 15)) {
+      if (_supportsBackgroundTasks && duration >= const Duration(minutes: 15)) {
         await Workmanager().registerPeriodicTask(
           'clickcircuit-periodic-sync',
           'clickcircuit-sync',
@@ -131,21 +132,28 @@ class TransactionSyncService {
     try {
       final connectivity = await Connectivity().checkConnectivity();
       if (connectivity.every((result) => result == ConnectivityResult.none)) {
-        throw const SocketException('No network connection.');
+        throw const ClickCircuitException(ClickCircuitErrorKind.noInternet);
       }
 
       for (final event in await OfflineStore.pendingEvents()) {
         try {
           final token = await LocalAuthService.tokenFor(event.actorUsername);
           if (token == null || token.isEmpty) {
-            throw StateError('The originating user must sign in online before this event can sync.');
+            throw StateError(
+              'The originating user must sign in online before this event can sync.',
+            );
           }
           final payload = jsonDecode(event.payloadJson);
-          if (payload is! Map) throw const FormatException('Invalid queued event.');
+          if (payload is! Map) {
+            throw const FormatException('Invalid queued event.');
+          }
           final path = switch (event.eventType) {
             'sale' => '/api/sales/checkout/',
             'credit_payment' => '/api/creditors/payments/',
             'cash_out' => '/api/sales/cash-outs/',
+            'cash_book' => '/api/sales/cash-book/',
+            'stock_receive' => '/api/inventory/stock/receive/',
+            'stock_adjust' => '/api/inventory/stock/adjust/',
             'sync_settings' => '/api/shops/owners/sync-settings/',
             _ => throw StateError('Unsupported queued event type.'),
           };
@@ -160,31 +168,31 @@ class TransactionSyncService {
                   body: jsonEncode(payload),
                 )
               : http.post(
-                Uri.parse('${PlatformAdminApi.baseUrl}$path'),
-                headers: {
-                  'Authorization': 'Token $token',
-                  'Accept': 'application/json',
-                  'Content-Type': 'application/json',
-                },
-                body: jsonEncode(payload),
-              );
+                  Uri.parse('${PlatformAdminApi.baseUrl}$path'),
+                  headers: {
+                    'Authorization': 'Token $token',
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/json',
+                  },
+                  body: jsonEncode(payload),
+                );
           final response = await request.timeout(const Duration(seconds: 25));
           if (response.statusCode < 200 || response.statusCode >= 300) {
-            throw Exception('Sync failed (HTTP ${response.statusCode}): ${response.body}');
+            throw ClickCircuitErrorHandler.responseException(response);
           }
           await OfflineStore.markEventSynced(event);
           lastSuccessfulSync = DateTime.now();
         } catch (error) {
           await OfflineStore.markEventFailed(event, error);
-          lastError = error.toString();
-          if (error.toString().contains('HTTP 401') ||
-              error.toString().contains('HTTP 403')) {
+          lastError = ClickCircuitErrorHandler.message(error);
+          if (error is ClickCircuitException &&
+              (error.statusCode == 401 || error.statusCode == 403)) {
             break;
           }
         }
       }
     } catch (error) {
-      lastError = error.toString();
+      lastError = ClickCircuitErrorHandler.message(error);
     } finally {
       _syncing = false;
     }
@@ -200,16 +208,10 @@ class TransactionSyncService {
     final bytes = List<int>.generate(16, (_) => random.nextInt(256));
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    final hex = bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+    final hex = bytes
+        .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+        .join();
     return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
         '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
   }
-}
-
-class SocketException implements Exception {
-  final String message;
-  const SocketException(this.message);
-
-  @override
-  String toString() => message;
 }

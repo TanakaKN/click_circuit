@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'app_error_handler.dart';
+
 class PlatformAdminApi {
   static const String baseUrl = String.fromEnvironment(
     'API_BASE_URL',
@@ -104,54 +106,10 @@ class PlatformAdminApi {
   }
 
   static Map<String, dynamic> _handleResponse(http.Response response) {
-    dynamic decoded;
-
-    try {
-      decoded = jsonDecode(response.body);
-    } catch (_) {
-      throw Exception(
-        'The server returned an invalid response '
-        '(HTTP ${response.statusCode}).',
-      );
-    }
-
-    if (response.statusCode >= 200 && response.statusCode < 300) {
-      if (decoded is Map<String, dynamic>) {
-        return decoded;
-      }
-
-      if (decoded is List) {
-        return {'results': decoded};
-      }
-
-      throw Exception('Unexpected response format from the server.');
-    }
-
-    if (decoded is Map) {
-      final messages = <String>[];
-
-      void collectMessages(dynamic value) {
-        if (value is String) {
-          messages.add(value);
-        } else if (value is List) {
-          for (final item in value) {
-            collectMessages(item);
-          }
-        } else if (value is Map) {
-          for (final item in value.values) {
-            collectMessages(item);
-          }
-        }
-      }
-
-      collectMessages(decoded);
-
-      if (messages.isNotEmpty) {
-        throw Exception(messages.join('\n'));
-      }
-    }
-
-    throw Exception('Request failed (HTTP ${response.statusCode}).');
+    final decoded = ClickCircuitErrorHandler.decodeResponse(response);
+    if (decoded is Map<String, dynamic>) return decoded;
+    if (decoded is List) return {'results': decoded};
+    throw const ClickCircuitException(ClickCircuitErrorKind.unexpected);
   }
 
   // Authentication
@@ -338,6 +296,16 @@ class PlatformAdminApi {
     required int userId,
   }) =>
       _post('/api/auth/staff/$userId/reset-password/', token: token, body: {});
+
+  static Future<Map<String, dynamic>> assignTellerBranch({
+    required String token,
+    required int userId,
+    required String branchId,
+  }) => _patch(
+    '/api/auth/staff/$userId/branch/',
+    token: token,
+    body: {'branch_id': branchId},
+  );
 
   static Future<Map<String, dynamic>> setStaffStatus({
     required String token,
@@ -640,6 +608,7 @@ class PlatformAdminApi {
 
   static Future<Map<String, dynamic>> receiveStock({
     required String token,
+    required String clientEventId,
     required String branchId,
     required String productId,
     required String quantity,
@@ -650,6 +619,7 @@ class PlatformAdminApi {
       '/api/inventory/stock/receive/',
       token: token,
       body: {
+        'client_event_id': clientEventId,
         'branch_id': branchId,
         'product_id': productId,
         'quantity': quantity,
@@ -665,6 +635,7 @@ class PlatformAdminApi {
   /// The backend records the resulting adjustment in the stock movement audit.
   static Future<Map<String, dynamic>> adjustStock({
     required String token,
+    required String clientEventId,
     required String branchId,
     required String productId,
     required String quantity,
@@ -675,6 +646,7 @@ class PlatformAdminApi {
       '/api/inventory/stock/adjust/',
       token: token,
       body: {
+        'client_event_id': clientEventId,
         'branch_id': branchId,
         'product_id': productId,
         'quantity': quantity,

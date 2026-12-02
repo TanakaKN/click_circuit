@@ -1,12 +1,19 @@
 import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+
+import '../services/app_error_handler.dart';
 import '../services/platform_admin_api.dart';
 
 class BranchLicensingScreen extends StatefulWidget {
   final String token;
   final bool platformAdmin;
-  const BranchLicensingScreen({super.key, required this.token, this.platformAdmin = false});
+  const BranchLicensingScreen({
+    super.key,
+    required this.token,
+    this.platformAdmin = false,
+  });
   @override
   State<BranchLicensingScreen> createState() => _BranchLicensingScreenState();
 }
@@ -21,98 +28,266 @@ class _BranchLicensingScreenState extends State<BranchLicensingScreen> {
   List<dynamic> requests = [];
 
   @override
-  void initState() { super.initState(); refresh(); }
-  @override
-  void dispose() { total.dispose(); reason.dispose(); approved.dispose(); super.dispose(); }
+  void initState() {
+    super.initState();
+    refresh();
+  }
 
-  Future<Map<String, dynamic>> call(String method, String path, [Map<String, dynamic>? body]) async {
+  @override
+  void dispose() {
+    total.dispose();
+    reason.dispose();
+    approved.dispose();
+    super.dispose();
+  }
+
+  Future<Map<String, dynamic>> call(
+    String method,
+    String path, [
+    Map<String, dynamic>? body,
+  ]) async {
     final uri = Uri.parse('${PlatformAdminApi.baseUrl}$path');
-    final headers = {'Authorization': 'Token ${widget.token}', 'Accept': 'application/json', 'Content-Type': 'application/json'};
+    final headers = {
+      'Authorization': 'Token ${widget.token}',
+      'Accept': 'application/json',
+      'Content-Type': 'application/json',
+    };
     late http.Response response;
-    if (method == 'POST') { response = await http.post(uri, headers: headers, body: jsonEncode(body)).timeout(const Duration(seconds: 20)); }
-    else if (method == 'PATCH') { response = await http.patch(uri, headers: headers, body: jsonEncode(body)).timeout(const Duration(seconds: 20)); }
-    else { response = await http.get(uri, headers: headers).timeout(const Duration(seconds: 20)); }
-    final decoded = jsonDecode(response.body);
-    final result = decoded is Map<String, dynamic> ? decoded : <String, dynamic>{};
-    if (response.statusCode >= 400) { throw Exception(result['error'] ?? result['detail'] ?? 'Request failed (${response.statusCode})'); }
-    return result;
+    if (method == 'POST') {
+      response = await http
+          .post(uri, headers: headers, body: jsonEncode(body))
+          .timeout(const Duration(seconds: 20));
+    } else if (method == 'PATCH') {
+      response = await http
+          .patch(uri, headers: headers, body: jsonEncode(body))
+          .timeout(const Duration(seconds: 20));
+    } else {
+      response = await http
+          .get(uri, headers: headers)
+          .timeout(const Duration(seconds: 20));
+    }
+    final decoded = ClickCircuitErrorHandler.decodeResponse(response);
+    if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    throw const ClickCircuitException(ClickCircuitErrorKind.unexpected);
   }
 
   Future<void> refresh() async {
-    setState(() { loading = true; error = null; });
+    setState(() {
+      loading = true;
+      error = null;
+    });
     try {
-      final result = await call('GET', widget.platformAdmin ? '/api/shops/admin/branch-expansion-requests/' : '/api/shops/owners/branch-expansion-requests/');
+      final result = await call(
+        'GET',
+        widget.platformAdmin
+            ? '/api/shops/admin/branch-expansion-requests/'
+            : '/api/shops/owners/branch-expansion-requests/',
+      );
       if (!mounted) return;
-      setState(() { data = result; requests = (result['requests'] as List?) ?? []; });
-    } catch (e) { if (mounted) setState(() => error = '$e'); }
-    finally { if (mounted) setState(() => loading = false); }
+      setState(() {
+        data = result;
+        requests = (result['requests'] as List?) ?? [];
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() => error = ClickCircuitErrorHandler.message(e));
+      }
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
   }
 
   Future<void> submit() async {
     final limit = int.tryParse(total.text.trim());
-    if (limit == null || limit < 1) { setState(() => error = 'Enter a valid total branch allowance.'); return; }
-    setState(() { saving = true; error = null; });
+    if (limit == null || limit < 1) {
+      setState(() => error = 'Enter a valid total branch allowance.');
+      return;
+    }
+    setState(() {
+      saving = true;
+      error = null;
+    });
     try {
-      await call('POST', '/api/shops/owners/branch-expansion-requests/', {'requested_limit': limit, 'reason': reason.text.trim()});
-      if (mounted) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Request submitted for Platform Admin review.'))); await refresh(); }
-    } catch (e) { if (mounted) setState(() => error = '$e'); }
-    finally { if (mounted) setState(() => saving = false); }
+      await call('POST', '/api/shops/owners/branch-expansion-requests/', {
+        'requested_limit': limit,
+        'reason': reason.text.trim(),
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Request submitted for Platform Admin review.'),
+          ),
+        );
+        await refresh();
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => error = ClickCircuitErrorHandler.message(e));
+      }
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
   }
 
   Future<void> review(Map<String, dynamic> item, String decision) async {
     final proposed = int.tryParse(approved.text.trim());
-    setState(() { saving = true; error = null; });
+    setState(() {
+      saving = true;
+      error = null;
+    });
     try {
       await call('PATCH', '/api/shops/admin/branch-expansion-requests/', {
-        'request_id': item['id'], 'decision': decision,
-        if (decision == 'approved') 'approved_limit': proposed ?? item['requested_limit'],
+        'request_id': item['id'],
+        'decision': decision,
+        if (decision == 'approved')
+          'approved_limit': proposed ?? item['requested_limit'],
       });
       if (mounted) await refresh();
-    } catch (e) { if (mounted) setState(() => error = '$e'); }
-    finally { if (mounted) setState(() => saving = false); }
+    } catch (e) {
+      if (mounted) {
+        setState(() => error = ClickCircuitErrorHandler.message(e));
+      }
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(widget.platformAdmin ? 'Branch Expansion Approvals' : 'Branch Allowance & Requests')),
-      body: RefreshIndicator(onRefresh: refresh, child: ListView(padding: const EdgeInsets.all(16), children: [
-        if (loading) const LinearProgressIndicator(),
-        if (error != null) Padding(padding: const EdgeInsets.symmetric(vertical: 12), child: Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
-        if (!widget.platformAdmin) ...[
-          Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Your business branch allowance', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            Text('${data['branch_count'] ?? '—'} of ${data['branch_limit'] ?? '—'} branches used'),
-            const SizedBox(height: 16),
-            TextField(controller: total, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Requested total branches', border: OutlineInputBorder())),
-            const SizedBox(height: 12),
-            TextField(controller: reason, maxLines: 3, decoration: const InputDecoration(labelText: 'Reason for expansion', border: OutlineInputBorder())),
-            const SizedBox(height: 12),
-            FilledButton.icon(onPressed: saving ? null : submit, icon: const Icon(Icons.send_outlined), label: const Text('Request additional branches')),
-          ]))),
-        ],
-        const SizedBox(height: 12),
-        Text(widget.platformAdmin ? 'Expansion requests' : 'Request history', style: Theme.of(context).textTheme.titleLarge),
-        if (!loading && requests.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('No requests yet.')),
-        ...requests.whereType<Map>().map((raw) {
-          final item = Map<String, dynamic>.from(raw);
-          final pending = item['status'] == 'pending';
-          return Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('${item['shop_name'] ?? 'Business'} · ${item['status']}', style: const TextStyle(fontWeight: FontWeight.bold)),
-            Text('Requested total: ${item['requested_limit']} branches'),
-            if ((item['reason'] ?? '').toString().isNotEmpty) Text('Reason: ${item['reason']}'),
-            if (widget.platformAdmin && pending) ...[
-              const SizedBox(height: 10),
-              TextField(controller: approved, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: 'Approved total (default ${item['requested_limit']})', border: const OutlineInputBorder())),
-              Wrap(spacing: 8, children: [
-                FilledButton(onPressed: saving ? null : () => review(item, 'approved'), child: const Text('Approve')),
-                OutlinedButton(onPressed: saving ? null : () => review(item, 'rejected'), child: const Text('Reject')),
-              ]),
+      appBar: AppBar(
+        title: Text(
+          widget.platformAdmin
+              ? 'Branch Expansion Approvals'
+              : 'Branch Allowance & Requests',
+        ),
+      ),
+      body: RefreshIndicator(
+        onRefresh: refresh,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            if (loading) const LinearProgressIndicator(),
+            if (error != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Text(
+                  error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+            if (!widget.platformAdmin) ...[
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Your business branch allowance',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        '${data['branch_count'] ?? '—'} of ${data['branch_limit'] ?? '—'} branches used',
+                      ),
+                      const SizedBox(height: 16),
+                      TextField(
+                        controller: total,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Requested total branches',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: reason,
+                        maxLines: 3,
+                        decoration: const InputDecoration(
+                          labelText: 'Reason for expansion',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      FilledButton.icon(
+                        onPressed: saving ? null : submit,
+                        icon: const Icon(Icons.send_outlined),
+                        label: const Text('Request additional branches'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ],
-          ])));
-        }),
-      ])),
+            const SizedBox(height: 12),
+            Text(
+              widget.platformAdmin ? 'Expansion requests' : 'Request history',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            if (!loading && requests.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('No requests yet.'),
+              ),
+            ...requests.whereType<Map>().map((raw) {
+              final item = Map<String, dynamic>.from(raw);
+              final pending = item['status'] == 'pending';
+              return Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${item['shop_name'] ?? 'Business'} · ${item['status']}',
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      Text(
+                        'Requested total: ${item['requested_limit']} branches',
+                      ),
+                      if ((item['reason'] ?? '').toString().isNotEmpty)
+                        Text('Reason: ${item['reason']}'),
+                      if (widget.platformAdmin && pending) ...[
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: approved,
+                          keyboardType: TextInputType.number,
+                          decoration: InputDecoration(
+                            labelText:
+                                'Approved total (default ${item['requested_limit']})',
+                            border: const OutlineInputBorder(),
+                          ),
+                        ),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            FilledButton(
+                              onPressed: saving
+                                  ? null
+                                  : () => review(item, 'approved'),
+                              child: const Text('Approve'),
+                            ),
+                            OutlinedButton(
+                              onPressed: saving
+                                  ? null
+                                  : () => review(item, 'rejected'),
+                              child: const Text('Reject'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              );
+            }),
+          ],
+        ),
+      ),
     );
   }
 }

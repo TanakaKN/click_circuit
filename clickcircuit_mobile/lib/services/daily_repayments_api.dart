@@ -1,8 +1,6 @@
-
-import 'dart:convert';
-
 import 'package:http/http.dart' as http;
 
+import 'app_error_handler.dart';
 import 'platform_admin_api.dart';
 
 class DailyRepaymentsApi {
@@ -12,37 +10,22 @@ class DailyRepaymentsApi {
   }) async {
     final uri = Uri.parse(
       '${PlatformAdminApi.baseUrl}/api/creditors/daily-repayments/',
-    ).replace(
-      queryParameters: {
-        'branch_id': branchId,
-      },
-    );
+    ).replace(queryParameters: {'branch_id': branchId});
 
-    final response = await http.get(
-      uri,
-      headers: {
-        'Authorization': 'Token $token',
-        'Accept': 'application/json',
-      },
-    ).timeout(const Duration(seconds: 20));
+    final response = await http
+        .get(
+          uri,
+          headers: {
+            'Authorization': 'Token $token',
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(const Duration(seconds: 20));
 
-    final decoded = jsonDecode(response.body);
-
-    if (response.statusCode < 200 ||
-        response.statusCode >= 300) {
-      throw Exception(
-        decoded is Map
-            ? (decoded['detail'] ?? decoded['error'] ??
-                    'Unable to load creditor repayments')
-                .toString()
-            : 'Unable to load creditor repayments',
-      );
-    }
+    final decoded = ClickCircuitErrorHandler.decodeResponse(response);
 
     if (decoded is! Map) {
-      throw const FormatException(
-        'Invalid repayment summary response.',
-      );
+      throw const ClickCircuitException(ClickCircuitErrorKind.unexpected);
     }
 
     return Map<String, dynamic>.from(decoded);

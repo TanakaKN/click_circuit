@@ -31,6 +31,11 @@ class LoginSerializer(serializers.Serializer):
                 "Invalid username or password."
             )
 
+        if user.role == User.Role.BRANCH_MANAGER:
+            raise serializers.ValidationError(
+                "Branch Manager access has been retired. Contact your Shop Owner."
+            )
+
         if not user.is_active:
             raise serializers.ValidationError(
                 "This account is inactive. Contact your administrator."
@@ -110,10 +115,7 @@ class StaffCreateSerializer(serializers.Serializer):
         allow_blank=True,
     )
     role = serializers.ChoiceField(
-        choices=[
-            (User.Role.BRANCH_MANAGER, "Branch Manager"),
-            (User.Role.TELLER, "Teller"),
-        ]
+        choices=[(User.Role.TELLER, "Teller")]
     )
     branch_id = serializers.UUIDField()
 
@@ -156,41 +158,6 @@ class StaffCreateSerializer(serializers.Serializer):
                         "active shop."
                     )
                 })
-
-        elif user.role == User.Role.BRANCH_MANAGER:
-            if role != User.Role.TELLER:
-                raise serializers.ValidationError({
-                    "role": "Branch managers can create tellers only."
-                })
-
-            assignment = (
-                BranchStaffAssignment.objects.select_related(
-                    "branch",
-                    "branch__shop",
-                )
-                .filter(
-                    user=user,
-                    status=BranchStaffAssignment.Status.ACTIVE,
-                    branch__status=Branch.Status.ACTIVE,
-                    branch__shop__status=Shop.Status.ACTIVE,
-                )
-                .first()
-            )
-
-            if assignment is None:
-                raise serializers.ValidationError(
-                    "You do not have an active branch assignment."
-                )
-
-            if str(attrs["branch_id"]) != str(assignment.branch_id):
-                raise serializers.ValidationError({
-                    "branch_id": (
-                        "You can create tellers only in your assigned "
-                        "branch."
-                    )
-                })
-
-            branch = assignment.branch
 
         else:
             raise serializers.ValidationError(

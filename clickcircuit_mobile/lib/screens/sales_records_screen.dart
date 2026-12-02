@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../services/app_error_handler.dart';
+
 import '../services/platform_admin_api.dart';
 import '../services/sales_records_api.dart';
 
@@ -115,7 +117,7 @@ class _SalesRecordsScreenState extends State<SalesRecordsScreen> {
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _error = error.toString().replaceFirst('Exception: ', '');
+        _error = ClickCircuitErrorHandler.message(error);
         _loading = false;
       });
     }
@@ -231,9 +233,7 @@ class _SalesRecordsScreenState extends State<SalesRecordsScreen> {
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(error.toString().replaceFirst('Exception: ', '')),
-          ),
+          SnackBar(content: Text(ClickCircuitErrorHandler.message(error))),
         );
       }
     } finally {

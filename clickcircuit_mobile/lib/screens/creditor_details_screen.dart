@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../services/app_error_handler.dart';
 import '../services/creditors_api.dart';
 import '../services/local_auth_service.dart';
 import '../services/offline_store.dart';
@@ -45,17 +46,10 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
     _loadDetails();
   }
 
-  String _message(Object error) =>
-      error.toString().replaceFirst('Exception: ', '');
+  String _message(Object error) => ClickCircuitErrorHandler.message(error);
 
   bool _isNetworkError(Object error) {
-    final message = error.toString().toLowerCase();
-    return message.contains('socketexception') ||
-        message.contains('clientexception') ||
-        message.contains('connection refused') ||
-        message.contains('failed host lookup') ||
-        message.contains('timeoutexception') ||
-        message.contains('network is unreachable');
+    return ClickCircuitErrorHandler.isSafeToQueue(error);
   }
 
   String _money(dynamic value) {
@@ -628,7 +622,7 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
             tellerName: await LocalAuthService.activeUsername(),
           );
         } catch (error) {
-          printError = error.toString().replaceFirst('Bad state: ', '');
+          printError = ClickCircuitErrorHandler.message(error);
         }
       }
 
@@ -834,6 +828,29 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
             item['reference']?.toString(),
           ].where((part) => part != null && part.trim().isNotEmpty).join(' • ');
 
+    final transfer = item['stock_transfer'] is Map
+        ? Map<String, dynamic>.from(item['stock_transfer'] as Map)
+        : null;
+    final leading = CircleAvatar(
+      backgroundColor: color.withValues(alpha: 0.10),
+      child: Icon(
+        isPayment ? Icons.payments_outlined : Icons.receipt_long_outlined,
+        color: color,
+      ),
+    );
+    final subtitle = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (item['branch_name'] != null) Text(item['branch_name'].toString()),
+        if (description.isNotEmpty) Text(description),
+        if (displayDate.isNotEmpty) Text(displayDate),
+      ],
+    );
+    final amountWidget = Text(
+      '$sign${_money(amount).replaceFirst('\$', '')}',
+      style: TextStyle(color: color, fontWeight: FontWeight.bold),
+    );
+
     return Card(
       elevation: 0,
       margin: const EdgeInsets.only(bottom: 10),
@@ -841,32 +858,139 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(color: Colors.grey.shade200),
       ),
-      child: ListTile(
-        leading: CircleAvatar(
-          backgroundColor: color.withValues(alpha: 0.10),
-          child: Icon(
-            isPayment ? Icons.payments_outlined : Icons.receipt_long_outlined,
-            color: color,
-          ),
-        ),
-        title: Text(
-          title,
-          style: const TextStyle(color: _ink, fontWeight: FontWeight.w600),
-        ),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (item['branch_name'] != null)
-              Text(item['branch_name'].toString()),
-            if (description.isNotEmpty) Text(description),
-            if (displayDate.isNotEmpty) Text(displayDate),
-          ],
-        ),
-        trailing: Text(
-          '$sign${_money(amount).replaceFirst('\$', '')}',
-          style: TextStyle(color: color, fontWeight: FontWeight.bold),
-        ),
-      ),
+      child: transfer == null
+          ? ListTile(
+              leading: leading,
+              title: Text(
+                title,
+                style: const TextStyle(
+                  color: _ink,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              subtitle: subtitle,
+              trailing: amountWidget,
+            )
+          : ExpansionTile(
+              leading: leading,
+              title: Text(
+                'Stock Transfer · ${transfer['reference'] ?? ''}',
+                style: const TextStyle(
+                  color: _ink,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              subtitle: subtitle,
+              trailing: amountWidget,
+              childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Source branch: ${transfer['source_branch'] ?? ''}'),
+                      Text('Responsible: ${transfer['performed_by'] ?? ''}'),
+                      if (transfer['reason']?.toString().isNotEmpty == true)
+                        Text('Reason: ${transfer['reason']}'),
+                      if (transfer['balance_before'] != null)
+                        Text(
+                          'Previous balance: '
+                          '${_money(transfer['balance_before'])}',
+                        ),
+                      Text('Amount added: ${_money(transfer['total_cost'])}'),
+                      if (transfer['balance_after'] != null)
+                        Text(
+                          'Resulting balance: '
+                          '${_money(transfer['balance_after'])}',
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: SizedBox(
+                    width: 520,
+                    child: Table(
+                      columnWidths: const {
+                        0: FlexColumnWidth(2),
+                        1: FlexColumnWidth(1),
+                        2: FlexColumnWidth(1),
+                        3: FlexColumnWidth(1),
+                      },
+                      children: [
+                        const TableRow(
+                          children: [
+                            Padding(
+                              padding: EdgeInsets.symmetric(vertical: 6),
+                              child: Text(
+                                'Product',
+                                style: TextStyle(fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                            Text(
+                              'Quantity',
+                              style: TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                            Text(
+                              'Cost Price',
+                              style: TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                            Text(
+                              'Total Value',
+                              style: TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                          ],
+                        ),
+                        for (final raw
+                            in (transfer['items'] is List
+                                ? transfer['items'] as List
+                                : const <dynamic>[]))
+                          if (raw is Map)
+                            TableRow(
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 5,
+                                  ),
+                                  child: Text(
+                                    raw['product_name']?.toString() ?? '',
+                                  ),
+                                ),
+                                Text(raw['quantity']?.toString() ?? ''),
+                                Text(_money(raw['unit_cost_price'])),
+                                Text(_money(raw['total_cost'])),
+                              ],
+                            ),
+                        TableRow(
+                          children: [
+                            const Padding(
+                              padding: EdgeInsets.only(top: 8),
+                              child: Text(
+                                'Total',
+                                style: TextStyle(fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                            const SizedBox.shrink(),
+                            const SizedBox.shrink(),
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Text(
+                                _money(transfer['total_cost']),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
     );
   }
 
@@ -1272,8 +1396,9 @@ class _CreditorPaymentDialogState extends State<_CreditorPaymentDialog> {
                 ),
                 validator: (value) {
                   final amount = double.tryParse(value?.trim() ?? '');
-                  if (amount == null || amount <= 0)
+                  if (amount == null || amount <= 0) {
                     return 'Enter an amount greater than zero.';
+                  }
                   return null;
                 },
               ),

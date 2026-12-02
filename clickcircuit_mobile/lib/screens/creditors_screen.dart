@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../services/app_error_handler.dart';
+
 import '../services/creditors_api.dart';
 import '../services/offline_store.dart';
 import 'creditor_details_screen.dart';
@@ -68,10 +70,9 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
             .map((creditor) => Map<String, dynamic>.from(creditor))
             .toList();
         if (widget.cacheKey != null) {
-          await OfflineStore.saveSnapshot(
-            widget.cacheKey!,
-            {'creditors': creditors},
-          );
+          await OfflineStore.saveSnapshot(widget.cacheKey!, {
+            'creditors': creditors,
+          });
         }
 
         if (!mounted) return;
@@ -100,12 +101,11 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
       if (!mounted) return;
 
       setState(() {
-        _error = e.toString().replaceFirst('Exception: ', '');
+        _error = ClickCircuitErrorHandler.message(e);
         _loading = false;
       });
     }
   }
-
 
   Future<void> _showCreateCreditorDialog() async {
     if (!widget.canManageAccounts || _creating) return;
@@ -148,7 +148,7 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
         SnackBar(
           content: Text(
             'Could not create creditor: '
-            '${e.toString().replaceFirst('Exception: ', '')}',
+            '${ClickCircuitErrorHandler.message(e)}',
           ),
           backgroundColor: const Color(0xFFB42318),
         ),
@@ -190,10 +190,7 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
                 color: const Color(0xFFEAF0FF),
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: Icon(
-                icon,
-                color: _primaryBlue,
-              ),
+              child: Icon(icon, color: _primaryBlue),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -202,10 +199,7 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
                 children: [
                   Text(
                     title,
-                    style: TextStyle(
-                      color: Colors.grey.shade600,
-                      fontSize: 12,
-                    ),
+                    style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
                   ),
                   const SizedBox(height: 4),
                   Text(
@@ -229,8 +223,7 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
     final name = creditor['name']?.toString() ?? 'Unnamed creditor';
     final phone = creditor['phone']?.toString() ?? '';
     final balance =
-      double.tryParse(creditor['outstanding_balance']?.toString() ?? '') ??
-        0;
+        double.tryParse(creditor['outstanding_balance']?.toString() ?? '') ?? 0;
     final available = creditor['available_credit'];
     final limit = creditor['credit_limit'];
     final active = creditor['active'] == true;
@@ -262,124 +255,114 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const CircleAvatar(
-                  backgroundColor: Color(0xFFEAF0FF),
-                  child: Icon(
-                    Icons.person_outline_rounded,
-                    color: _primaryBlue,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        name,
-                        style: const TextStyle(
-                          color: _darkText,
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      if (phone.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          phone,
-                          style: TextStyle(
-                            color: Colors.grey.shade600,
-                            fontSize: 13,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 9,
-                    vertical: 5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: active
-                        ? const Color(0xFFECFDF3)
-                        : const Color(0xFFFEF3F2),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    active ? 'ACTIVE' : 'INACTIVE',
-                    style: TextStyle(
-                      color: active
-                          ? const Color(0xFF067647)
-                          : const Color(0xFFB42318),
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const CircleAvatar(
+                    backgroundColor: Color(0xFFEAF0FF),
+                    child: Icon(
+                      Icons.person_outline_rounded,
+                      color: _primaryBlue,
                     ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            const Divider(height: 1),
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                Expanded(
-                  child: _amountColumn(
-                    balance > 0
-                      ? 'Owes shop'
-                      : balance < 0
-                        ? 'Credit balance'
-                        : 'Settled',
-                    _money(balance.abs()),
-                    balance > 0
-                      ? const Color(0xFFB42318)
-                      : const Color(0xFF067647),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          name,
+                          style: const TextStyle(
+                            color: _darkText,
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        if (phone.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            phone,
+                            style: TextStyle(
+                              color: Colors.grey.shade600,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
-                ),
-                Expanded(
-                  child: _amountColumn(
-                    'Available credit',
-                    _money(available),
-                    const Color(0xFF067647),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: active
+                          ? const Color(0xFFECFDF3)
+                          : const Color(0xFFFEF3F2),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      active ? 'ACTIVE' : 'INACTIVE',
+                      style: TextStyle(
+                        color: active
+                            ? const Color(0xFF067647)
+                            : const Color(0xFFB42318),
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'Credit limit: ${_money(limit)}',
-              style: TextStyle(
-                color: Colors.grey.shade700,
-                fontSize: 12,
+                ],
               ),
-            ),
-          ],
+              const SizedBox(height: 16),
+              const Divider(height: 1),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: _amountColumn(
+                      balance > 0
+                          ? 'Owes shop'
+                          : balance < 0
+                          ? 'Credit balance'
+                          : 'Settled',
+                      _money(balance.abs()),
+                      balance > 0
+                          ? const Color(0xFFB42318)
+                          : const Color(0xFF067647),
+                    ),
+                  ),
+                  Expanded(
+                    child: _amountColumn(
+                      'Available credit',
+                      _money(available),
+                      const Color(0xFF067647),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Credit limit: ${_money(limit)}',
+                style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
 
-  Widget _amountColumn(
-    String label,
-    String amount,
-    Color color,
-  ) {
+  Widget _amountColumn(String label, String amount, Color color) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           label,
-          style: TextStyle(
-            color: Colors.grey.shade600,
-            fontSize: 12,
-          ),
+          style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
         ),
         const SizedBox(height: 5),
         Text(
@@ -396,9 +379,7 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
 
   Widget _buildContent() {
     if (_loading && _creditors.isEmpty) {
-      return const Center(
-        child: CircularProgressIndicator(),
-      );
+      return const Center(child: CircularProgressIndicator());
     }
 
     if (_error != null && _creditors.isEmpty) {
@@ -414,10 +395,7 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
                 color: Colors.grey,
               ),
               const SizedBox(height: 14),
-              Text(
-                _error!,
-                textAlign: TextAlign.center,
-              ),
+              Text(_error!, textAlign: TextAlign.center),
               const SizedBox(height: 16),
               FilledButton.icon(
                 onPressed: _loadCreditors,
@@ -436,19 +414,12 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
         padding: const EdgeInsets.all(24),
         children: const [
           SizedBox(height: 70),
-          Icon(
-            Icons.people_outline_rounded,
-            size: 64,
-            color: Colors.grey,
-          ),
+          Icon(Icons.people_outline_rounded, size: 64, color: Colors.grey),
           SizedBox(height: 16),
           Text(
             'No creditor accounts found.',
             textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.bold,
-            ),
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
           ),
           SizedBox(height: 8),
           Text(
@@ -463,9 +434,7 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
       0,
       (total, creditor) =>
           total +
-          (double.tryParse(
-                creditor['outstanding_balance']?.toString() ?? '',
-              ) ??
+          (double.tryParse(creditor['outstanding_balance']?.toString() ?? '') ??
               0),
     );
 
@@ -498,8 +467,8 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
             valueColor: totalOutstanding > 0
                 ? const Color(0xFFB42318)
                 : totalOutstanding < 0
-                    ? const Color(0xFF067647)
-                    : null,
+                ? const Color(0xFF067647)
+                : null,
           ),
           const SizedBox(height: 20),
           Row(
@@ -524,9 +493,7 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
           if (_error != null) ...[
             Text(
               'Refresh failed: $_error',
-              style: const TextStyle(
-                color: Color(0xFFB42318),
-              ),
+              style: const TextStyle(color: Color(0xFFB42318)),
             ),
             const SizedBox(height: 10),
           ],
@@ -563,13 +530,10 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
           const SizedBox(width: 8),
         ],
       ),
-      body: SafeArea(
-        child: _buildContent(),
-      ),
+      body: SafeArea(child: _buildContent()),
     );
   }
 }
-
 
 class _CreateCreditorDialog extends StatefulWidget {
   const _CreateCreditorDialog();
@@ -633,10 +597,9 @@ class _CreateCreditorDialogState extends State<_CreateCreditorDialog> {
                     labelText: 'Phone (optional)',
                     border: OutlineInputBorder(),
                   ),
-                  validator: (value) =>
-                      (value?.trim().length ?? 0) > 30
-                          ? 'Phone must be 30 characters or fewer.'
-                          : null,
+                  validator: (value) => (value?.trim().length ?? 0) > 30
+                      ? 'Phone must be 30 characters or fewer.'
+                      : null,
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
@@ -649,8 +612,9 @@ class _CreateCreditorDialogState extends State<_CreateCreditorDialog> {
                   validator: (value) {
                     final email = value?.trim() ?? '';
                     if (email.isNotEmpty &&
-                        !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
-                            .hasMatch(email)) {
+                        !RegExp(
+                          r'^[^@\s]+@[^@\s]+\.[^@\s]+$',
+                        ).hasMatch(email)) {
                       return 'Enter a valid email address.';
                     }
                     return null;
@@ -676,7 +640,8 @@ class _CreateCreditorDialogState extends State<_CreateCreditorDialog> {
                   decoration: const InputDecoration(
                     labelText: 'Credit limit *',
                     prefixText: '\$ ',
-                    helperText: 'Enter 0 if this creditor has no credit facility yet.',
+                    helperText:
+                        'Enter 0 if this creditor has no credit facility yet.',
                     border: OutlineInputBorder(),
                   ),
                   validator: (value) {
@@ -713,9 +678,9 @@ class _CreateCreditorDialogState extends State<_CreateCreditorDialog> {
               'phone': _phoneController.text.trim(),
               'email': _emailController.text.trim(),
               'address': _addressController.text.trim(),
-              'credit_limit':
-                  double.parse(_creditLimitController.text.trim())
-                      .toStringAsFixed(2),
+              'credit_limit': double.parse(
+                _creditLimitController.text.trim(),
+              ).toStringAsFixed(2),
             });
           },
           icon: const Icon(Icons.person_add_alt_1_rounded),

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../services/daily_repayments_api.dart';
 import '../services/local_auth_service.dart';
 import '../services/offline_store.dart';
+import '../services/app_error_handler.dart';
 import '../services/platform_admin_api.dart';
 import '../services/transaction_sync_service.dart';
 import '../utils/clickcircuit_formatters.dart';
@@ -11,13 +12,15 @@ import 'branch_manager_pos_screen.dart';
 import 'branch_stock_receiving_screen.dart';
 import 'business_reports_screen.dart';
 import 'cash_book_screen.dart';
-import 'sales_records_screen.dart';
 import 'cash_out_screen.dart';
 import 'creditors_screen.dart';
+import 'daily_cash_accounts_screen.dart';
+import 'stock_transfers_screen.dart';
 import 'login_screen.dart';
 import 'owner_branch_transfers_screen.dart';
 import 'printer_settings_screen.dart';
 import 'product_management_screen.dart';
+import 'sales_records_screen.dart';
 
 class ShopOwnerDashboard extends StatefulWidget {
   final String initialToken;
@@ -127,7 +130,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
       if (!mounted) return;
 
       setState(() {
-        _error = e.toString().replaceFirst('Exception: ', '');
+        _error = ClickCircuitErrorHandler.message(e);
         _loading = false;
       });
     }
@@ -226,9 +229,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
       }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(error.toString().replaceFirst('Exception: ', '')),
-          ),
+          SnackBar(content: Text(ClickCircuitErrorHandler.message(error))),
         );
       }
     } finally {
@@ -251,7 +252,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
       if (!mounted) return;
       setState(() {
         _todayRepayments = null;
-        _repaymentsError = error.toString();
+        _repaymentsError = ClickCircuitErrorHandler.message(error);
       });
     }
   }
@@ -316,6 +317,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
       MaterialPageRoute<void>(
         builder: (_) => BranchStockReceivingScreen(
           token: _token,
+          username: _username,
           branchId: branch['id'].toString(),
           branchName: branch['name']?.toString() ?? 'Branch',
         ),
@@ -342,6 +344,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
       MaterialPageRoute<void>(
         builder: (_) => CashBookScreen(
           token: _token,
+          username: _username,
           branchId: branch['id'].toString(),
           branchName: branch['name']?.toString() ?? 'Branch',
         ),
@@ -379,7 +382,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
       if (!mounted) return;
       setState(() {
         _todaySales = null;
-        _todaySalesError = error.toString().replaceFirst('Exception: ', '');
+        _todaySalesError = ClickCircuitErrorHandler.message(error);
         _todaySalesLoading = false;
       });
     }
@@ -438,7 +441,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
       if (!mounted) return;
 
       setState(() {
-        _branchError = e.toString().replaceFirst('Exception: ', '');
+        _branchError = ClickCircuitErrorHandler.message(e);
         _branchLoading = false;
       });
     }
@@ -455,7 +458,8 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
   void _openProducts() {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => ProductManagementScreen(initialToken: _token),
+        builder: (_) =>
+            ProductManagementScreen(initialToken: _token, username: _username),
       ),
     );
   }
@@ -878,7 +882,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
         setState(() => _branchError = null);
         await _showBranchLimitDialog();
       } else {
-        final message = e.toString().replaceFirst('Exception: ', '');
+        final message = ClickCircuitErrorHandler.message(e);
         setState(() => _branchError = message);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -950,7 +954,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
     } catch (e) {
       if (!mounted) return;
 
-      final message = e.toString().replaceFirst('Exception: ', '');
+      final message = ClickCircuitErrorHandler.message(e);
 
       setState(() => _branchError = message);
 
@@ -1012,7 +1016,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
       await _loadBranches();
     } catch (e) {
       if (!mounted) return;
-      final message = e.toString().replaceFirst('Exception: ', '');
+      final message = ClickCircuitErrorHandler.message(e);
       setState(() => _branchError = message);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -1055,7 +1059,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
       await _loadBranches();
     } catch (e) {
       if (!mounted) return;
-      final message = e.toString().replaceFirst('Exception: ', '');
+      final message = ClickCircuitErrorHandler.message(e);
       setState(() => _branchError = message);
       ScaffoldMessenger.of(
         context,
@@ -1757,6 +1761,27 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                   width: width,
                   height: 165,
                   child: _buildFeatureCard(
+                    icon: Icons.account_balance_wallet_outlined,
+                    title: 'DAILY CASH ACCOUNTS',
+                    description:
+                        'Review Teller cashboxes and credit sales by branch and date.',
+                    color: const Color(0xFF155EEF),
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => DailyCashAccountsScreen(
+                            token: _token,
+                            allowBranchSelection: true,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                SizedBox(
+                  width: width,
+                  height: 165,
+                  child: _buildFeatureCard(
                     icon: Icons.payments_outlined,
                     title: 'Expenses & Drawings',
                     description: 'Record cash expenses and owner drawings.',
@@ -1811,6 +1836,22 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                     description: 'Manage your product catalogue and inventory.',
                     color: const Color(0xFFD97706),
                     onTap: _openProducts,
+                  ),
+                ),
+                SizedBox(
+                  width: width,
+                  height: 165,
+                  child: _buildFeatureCard(
+                    icon: Icons.swap_horiz_rounded,
+                    title: 'STOCK TRANSFER',
+                    description:
+                        'Transfer stock between branches or issue stock to a creditor.',
+                    color: const Color(0xFF7C3AED),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => StockTransfersScreen(token: _token),
+                      ),
+                    ),
                   ),
                 ),
                 SizedBox(
@@ -1928,7 +1969,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Could not load staff: ${e.toString().replaceFirst('Exception: ', '')}',
+            'Could not load staff: ${ClickCircuitErrorHandler.message(e)}',
           ),
         ),
       );
@@ -1961,7 +2002,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
       final result = await PlatformAdminApi.createStaff(
         token: _token,
         username: values['username']!,
-        role: values['role']!,
+        role: 'teller',
         branchId: values['branch_id']!,
         firstName: values['first_name']!,
         lastName: values['last_name']!,
@@ -1992,7 +2033,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Could not create staff: ${e.toString().replaceFirst('Exception: ', '')}',
+              'Could not create staff: ${ClickCircuitErrorHandler.message(e)}',
             ),
           ),
         );
@@ -2049,10 +2090,11 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
       );
       await _loadStaff();
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+          SnackBar(content: Text(ClickCircuitErrorHandler.message(e))),
         );
+      }
     }
   }
 
@@ -2107,10 +2149,63 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
         ),
       );
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+          SnackBar(content: Text(ClickCircuitErrorHandler.message(e))),
         );
+      }
+    }
+  }
+
+  Future<void> _reassignStaffBranch(Map<String, dynamic> staff) async {
+    final id = int.tryParse(staff['id']?.toString() ?? '');
+    if (id == null) return;
+    final branches = _branches
+        .where(
+          (branch) =>
+              branch['status']?.toString().toLowerCase() == 'active' &&
+              (branch['id']?.toString() ?? '').isNotEmpty,
+        )
+        .toList();
+    if (branches.isEmpty) return;
+
+    final destinationId = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: const Text('Assign teller to branch'),
+        children: branches
+            .map(
+              (branch) => SimpleDialogOption(
+                onPressed: () =>
+                    Navigator.pop(dialogContext, branch['id']?.toString()),
+                child: Text(branch['name']?.toString() ?? 'Branch'),
+              ),
+            )
+            .toList(),
+      ),
+    );
+    if (destinationId == null || !mounted) return;
+
+    setState(() => _staffActionBusy = true);
+    try {
+      await PlatformAdminApi.assignTellerBranch(
+        token: _token,
+        userId: id,
+        branchId: destinationId,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Teller branch assignment updated.')),
+      );
+      await _loadStaff();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(ClickCircuitErrorHandler.message(error))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _staffActionBusy = false);
     }
   }
 
@@ -2136,10 +2231,11 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
         context,
       ).showSnackBar(const SnackBar(content: Text('Username updated.')));
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+          SnackBar(content: Text(ClickCircuitErrorHandler.message(e))),
         );
+      }
     }
   }
 
@@ -2182,10 +2278,11 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
         (route) => false,
       );
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+          SnackBar(content: Text(ClickCircuitErrorHandler.message(e))),
         );
+      }
     }
   }
 
@@ -2258,8 +2355,14 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                   onSelected: (action) {
                     if (action == 'reset') _resetStaffPassword(staff);
                     if (action == 'status') _toggleStaffStatus(staff);
+                    if (action == 'branch') _reassignStaffBranch(staff);
                   },
                   itemBuilder: (context) => [
+                    if (staff['role'] == 'teller')
+                      const PopupMenuItem(
+                        value: 'branch',
+                        child: Text('Change branch'),
+                      ),
                     const PopupMenuItem(
                       value: 'reset',
                       child: Text('Reset password'),
@@ -2515,14 +2618,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                 : (sectionTitles[_selectedSection] ?? 'Shop Owner'),
             style: const TextStyle(fontWeight: FontWeight.bold),
           ),
-          actions: [
-            IconButton(
-              tooltip: 'Refresh dashboard',
-              onPressed: _loading ? null : _loadDashboard,
-              icon: const Icon(Icons.refresh_rounded),
-            ),
-            const SizedBox(width: 8),
-          ],
+          actions: [const SizedBox(width: 8)],
         ),
         body: SafeArea(
           child: _loading && _shops.isEmpty
@@ -2990,7 +3086,6 @@ class _CreateStaffDialogState extends State<_CreateStaffDialog> {
   final firstName = TextEditingController();
   final lastName = TextEditingController();
   final email = TextEditingController();
-  String role = 'teller';
   late String branchId;
 
   @override
@@ -3050,20 +3145,12 @@ class _CreateStaffDialogState extends State<_CreateStaffDialog> {
               ),
             ),
             const SizedBox(height: 10),
-            DropdownButtonFormField<String>(
-              initialValue: role,
+            InputDecorator(
               decoration: const InputDecoration(
                 labelText: 'Role',
                 border: OutlineInputBorder(),
               ),
-              items: const [
-                DropdownMenuItem(
-                  value: 'branchmanager',
-                  child: Text('Branch manager'),
-                ),
-                DropdownMenuItem(value: 'teller', child: Text('Teller')),
-              ],
-              onChanged: (value) => setState(() => role = value ?? 'teller'),
+              child: const Text('Teller'),
             ),
             const SizedBox(height: 10),
             DropdownButtonFormField<String>(
@@ -3106,7 +3193,6 @@ class _CreateStaffDialogState extends State<_CreateStaffDialog> {
             'first_name': firstName.text.trim(),
             'last_name': lastName.text.trim(),
             'email': email.text.trim(),
-            'role': role,
             'branch_id': branchId,
           });
         },

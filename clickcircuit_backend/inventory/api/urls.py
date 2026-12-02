@@ -1,5 +1,9 @@
 from inventory.stock_adjustment_history import StockAdjustmentHistoryView
 from inventory.receiving_history import StockReceivingHistoryView
+from inventory.stock_transfers import (
+    StockTransferDetailView,
+    StockTransferListCreateView,
+)
 
 from django.urls import path
 
@@ -13,6 +17,16 @@ from inventory.views import (
 )
 
 urlpatterns = [
+    path(
+        "stock-transfers/",
+        StockTransferListCreateView.as_view(),
+        name="stock-transfer-list-create",
+    ),
+    path(
+        "stock-transfers/<uuid:transfer_id>/",
+        StockTransferDetailView.as_view(),
+        name="stock-transfer-detail",
+    ),
     path("stock/adjustment-history/", StockAdjustmentHistoryView.as_view(), name="stock-adjustment-history"),
     path("stock/receiving-history/", StockReceivingHistoryView.as_view(), name="stock-receiving-history"),
     path(

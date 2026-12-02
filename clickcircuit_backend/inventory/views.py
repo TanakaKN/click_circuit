@@ -4,7 +4,7 @@ from decimal import Decimal
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 
-from rest_framework import generics, status
+from rest_framework import generics, serializers, status
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -18,6 +18,77 @@ from inventory.serializers import (
     StockReceiveSerializer,
 )
 from shops.models import BranchStaffAssignment
+
+
+def _existing_stock_movement(
+    *,
+    event_id,
+    user,
+    branch,
+    product,
+    movement_type,
+    quantity,
+    reference,
+    notes,
+):
+    if event_id is None:
+        return None
+
+    movement = (
+        StockMovement.objects.select_related("branch_stock")
+        .filter(client_event_id=event_id)
+        .first()
+    )
+    if movement is None:
+        return None
+
+    same_request = (
+        movement.performed_by_id == user.id
+        and movement.branch_stock.branch_id == branch.id
+        and movement.branch_stock.product_id == product.id
+        and movement.movement_type == movement_type
+        and movement.reference == reference
+        and movement.notes == notes
+    )
+    if movement_type == StockMovement.MovementType.RECEIVED:
+        same_request = (
+            same_request and movement.quantity_change == quantity
+        )
+    else:
+        same_request = same_request and movement.quantity_after == quantity
+
+    if not same_request:
+        raise serializers.ValidationError({
+            "client_event_id": (
+                "This request identifier was already used for a different "
+                "stock operation."
+            )
+        })
+    return movement
+
+
+def _stock_movement_response(movement, *, already_recorded=False):
+    stock = movement.branch_stock
+    return Response(
+        {
+            "detail": (
+                "Stock operation was already recorded."
+                if already_recorded
+                else "Stock operation recorded successfully."
+            ),
+            "stock": BranchStockSerializer(stock).data,
+            "movement": {
+                "id": str(movement.id),
+                "type": movement.movement_type,
+                "quantity_change": str(movement.quantity_change),
+                "quantity_before": str(movement.quantity_before),
+                "quantity_after": str(movement.quantity_after),
+                "performed_by": movement.performed_by.username,
+                "created_at": movement.created_at,
+            },
+        },
+        status=status.HTTP_200_OK if already_recorded else status.HTTP_201_CREATED,
+    )
 
 
 class ProductAccessMixin:
@@ -198,7 +269,7 @@ class BranchStockListView(
     ProductAccessMixin,
     generics.ListAPIView,
 ):
-    """All branches in the same shop are visible; this endpoint is read-only."""
+    """Shop and branch scoped stock; tellers may only read their assigned branch."""
     serializer_class = BranchStockSerializer
 
     def get_queryset(self):
@@ -206,7 +277,7 @@ class BranchStockListView(
         if user.role not in ('shopowner', 'branchmanager', 'teller'):
             raise PermissionDenied('Your role cannot access routine branch stock.')
         shop = self.get_user_shop()
-        return (
+        queryset = (
             BranchStock.objects.filter(
                 branch__shop=shop,
                 branch__shop__status='active',
@@ -217,6 +288,37 @@ class BranchStockListView(
             .select_related('branch', 'branch__shop', 'product')
             .order_by('branch__name', 'product__name')
         )
+        if user.role == 'teller':
+            assignment = (
+                BranchStaffAssignment.objects
+                .filter(
+                    user=user,
+                    status='active',
+                    branch__status='active',
+                    branch__shop=shop,
+                )
+                .select_related('branch')
+                .first()
+            )
+            if assignment is None:
+                raise PermissionDenied('You do not have an active branch assignment.')
+            queryset = queryset.filter(branch=assignment.branch)
+        elif user.role == 'branchmanager':
+            assignment = (
+                BranchStaffAssignment.objects
+                .filter(
+                    user=user,
+                    status='active',
+                    branch__status='active',
+                    branch__shop=shop,
+                )
+                .select_related('branch')
+                .first()
+            )
+            if assignment is None:
+                raise PermissionDenied('You do not have an active branch assignment.')
+            queryset = queryset.filter(branch=assignment.branch)
+        return queryset
 
 
 class StockReceiveView(generics.GenericAPIView):
@@ -226,10 +328,8 @@ class StockReceiveView(generics.GenericAPIView):
     def post(self, request):
         user = request.user
 
-        if user.role not in ("shopowner", "branchmanager"):
-            raise PermissionDenied(
-                "Only shop owners and branch managers can receive stock."
-            )
+        if user.role != "shopowner":
+            raise PermissionDenied("Only the shop owner can receive stock.")
 
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -239,28 +339,21 @@ class StockReceiveView(generics.GenericAPIView):
         shop = serializer.validated_data["shop"]
         quantity = serializer.validated_data["quantity"]
 
-        if user.role == "branchmanager":
-            assignment = (
-                BranchStaffAssignment.objects
-                .filter(
-                    user=user,
-                    status="active",
-                    branch__status="active",
-                    branch__shop=shop,
-                    branch__shop__status="active",
-                )
-                .select_related("branch")
-                .first()
-            )
-
-            if (
-                assignment is None
-                or assignment.branch_id != branch.id
-            ):
-                raise PermissionDenied(
-                    "Branch managers can receive stock only at "
-                    "their assigned branch."
-                )
+        event_id = serializer.validated_data.get("client_event_id")
+        reference = serializer.validated_data.get("reference", "")
+        notes = serializer.validated_data.get("notes", "")
+        existing = _existing_stock_movement(
+            event_id=event_id,
+            user=user,
+            branch=branch,
+            product=product,
+            movement_type=StockMovement.MovementType.RECEIVED,
+            quantity=quantity,
+            reference=reference,
+            notes=notes,
+        )
+        if existing is not None:
+            return _stock_movement_response(existing, already_recorded=True)
 
         with transaction.atomic():
             stock, _ = BranchStock.objects.get_or_create(
@@ -287,11 +380,10 @@ class StockReceiveView(generics.GenericAPIView):
                 quantity_change=quantity,
                 quantity_before=quantity_before,
                 quantity_after=quantity_after,
-                reference=serializer.validated_data.get(
-                    "reference", ""
-                ),
-                notes=serializer.validated_data.get("notes", ""),
+                reference=reference,
+                notes=notes,
                 performed_by=user,
+                client_event_id=event_id,
             )
 
             AuditLog.objects.create(
@@ -312,28 +404,7 @@ class StockReceiveView(generics.GenericAPIView):
                 },
             )
 
-        return Response(
-            {
-                "detail": "Stock received successfully.",
-                "stock": BranchStockSerializer(stock).data,
-                "movement": {
-                    "id": str(movement.id),
-                    "type": movement.movement_type,
-                    "quantity_change": str(
-                        movement.quantity_change
-                    ),
-                    "quantity_before": str(
-                        movement.quantity_before
-                    ),
-                    "quantity_after": str(
-                        movement.quantity_after
-                    ),
-                    "performed_by": user.username,
-                    "created_at": movement.created_at,
-                },
-            },
-            status=status.HTTP_200_OK,
-        )
+        return _stock_movement_response(movement)
 
 
 class StockAdjustView(generics.GenericAPIView):
@@ -359,6 +430,21 @@ class StockAdjustView(generics.GenericAPIView):
         product = data["product"]
         shop = data["shop"]
         target_quantity = data["quantity"]
+        event_id = data.get("client_event_id")
+        reference = data.get("reference", "")
+        notes = data.get("notes", "")
+        existing = _existing_stock_movement(
+            event_id=event_id,
+            user=request.user,
+            branch=branch,
+            product=product,
+            movement_type=StockMovement.MovementType.ADJUSTMENT,
+            quantity=target_quantity,
+            reference=reference,
+            notes=notes,
+        )
+        if existing is not None:
+            return _stock_movement_response(existing, already_recorded=True)
 
         with transaction.atomic():
             stock, _ = BranchStock.objects.get_or_create(
@@ -387,9 +473,10 @@ class StockAdjustView(generics.GenericAPIView):
                 quantity_change=quantity_change,
                 quantity_before=quantity_before,
                 quantity_after=target_quantity,
-                reference=data.get("reference", ""),
-                notes=data.get("notes", ""),
+                reference=reference,
+                notes=notes,
                 performed_by=request.user,
+                client_event_id=event_id,
             )
 
             AuditLog.objects.create(
@@ -406,33 +493,10 @@ class StockAdjustView(generics.GenericAPIView):
                     "quantity_before": str(quantity_before),
                     "quantity_change": str(quantity_change),
                     "quantity_after": str(target_quantity),
-                    "reference": data.get("reference", ""),
-                    "notes": data.get("notes", ""),
+                    "reference": reference,
+                    "notes": notes,
                     "movement_id": str(movement.id),
                 },
             )
 
-        return Response(
-            {
-                "detail": (
-                    "Branch stock quantity updated successfully."
-                ),
-                "stock": BranchStockSerializer(stock).data,
-                "movement": {
-                    "id": str(movement.id),
-                    "type": movement.movement_type,
-                    "quantity_change": str(
-                        movement.quantity_change
-                    ),
-                    "quantity_before": str(
-                        movement.quantity_before
-                    ),
-                    "quantity_after": str(
-                        movement.quantity_after
-                    ),
-                    "performed_by": request.user.username,
-                    "created_at": movement.created_at,
-                },
-            },
-            status=status.HTTP_200_OK,
-        )
+        return _stock_movement_response(movement)

@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+
+import '../services/app_error_handler.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:unified_esc_pos_printer/unified_esc_pos_printer.dart';
 
@@ -38,7 +40,10 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
 
   Future<bool> _requestBluetoothPermissions() async {
     if (defaultTargetPlatform != TargetPlatform.android) {
-      setState(() => _error = 'Bluetooth printer discovery is available on Android devices.');
+      setState(
+        () => _error =
+            'Bluetooth printer discovery is available on Android devices.',
+      );
       return false;
     }
     final statuses = await [
@@ -69,10 +74,15 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
       if (!mounted) return;
       setState(() => _devices = devices);
       if (devices.isEmpty) {
-        setState(() => _error = 'No Bluetooth printers found. Check that the printer is powered on and discoverable.');
+        setState(
+          () => _error =
+              'No Bluetooth printers found. Check that the printer is powered on and discoverable.',
+        );
       }
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (mounted) {
+        setState(() => _error = ClickCircuitErrorHandler.message(error));
+      }
     } finally {
       if (mounted) setState(() => _scanning = false);
     }
@@ -95,7 +105,9 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
         );
       }
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (mounted) {
+        setState(() => _error = ClickCircuitErrorHandler.message(error));
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -104,7 +116,9 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
   Future<void> _testPrinter() async {
     final device = _selectedDevice ?? _savedDevice;
     if (device == null) {
-      setState(() => _error = 'Connect a printer before printing a test receipt.');
+      setState(
+        () => _error = 'Connect a printer before printing a test receipt.',
+      );
       return;
     }
     setState(() {
@@ -120,7 +134,9 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
         );
       }
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (mounted) {
+        setState(() => _error = ClickCircuitErrorHandler.message(error));
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -158,7 +174,9 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
                 child: ListTile(
                   leading: const Icon(Icons.print_outlined, color: _green),
                   title: Text(_savedDevice!.name),
-                  subtitle: Text('${_connectionLabel(_savedDevice!)} • Saved printer'),
+                  subtitle: Text(
+                    '${_connectionLabel(_savedDevice!)} • Saved printer',
+                  ),
                   trailing: IconButton(
                     tooltip: 'Forget printer',
                     onPressed: _busy ? null : _forgetPrinter,
@@ -214,7 +232,11 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
               const SizedBox(height: 20),
               const Text(
                 'Available printers',
-                style: TextStyle(color: _ink, fontWeight: FontWeight.w700, fontSize: 17),
+                style: TextStyle(
+                  color: _ink,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 17,
+                ),
               ),
               const SizedBox(height: 8),
               ..._devices.map((device) {

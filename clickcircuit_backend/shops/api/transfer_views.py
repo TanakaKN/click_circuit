@@ -6,12 +6,12 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from rest_framework import status
-from rest_framework.authentication import TokenAuthentication
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import AuditLog
+from accounts.api.authentication import ActiveRoleTokenAuthentication
 from shops.models import (
     Branch,
     BranchStaffAssignment,
@@ -68,7 +68,7 @@ def serialize_transfer(transfer):
 
 
 class BranchTransferRequestListCreateView(APIView):
-    authentication_classes = [TokenAuthentication]
+    authentication_classes = [ActiveRoleTokenAuthentication]
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -328,7 +328,7 @@ class BranchTransferRequestListCreateView(APIView):
 
 
 class BranchTransferReviewView(APIView):
-    authentication_classes = [TokenAuthentication]
+    authentication_classes = [ActiveRoleTokenAuthentication]
     permission_classes = [IsAuthenticated]
 
     def post(self, request, transfer_id):
@@ -395,10 +395,7 @@ class BranchTransferReviewView(APIView):
 
                     if (
                         not employee.is_active
-                        or employee.role not in (
-                            User.Role.BRANCH_MANAGER,
-                            User.Role.TELLER,
-                        )
+                        or employee.role != User.Role.TELLER
                     ):
                         return Response(
                             {"detail": "The employee is inactive or ineligible."},

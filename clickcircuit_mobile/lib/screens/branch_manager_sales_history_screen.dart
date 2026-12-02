@@ -1,9 +1,7 @@
-
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
+import '../services/app_error_handler.dart';
 import '../services/platform_admin_api.dart';
 
 class BranchManagerSalesHistoryScreen extends StatefulWidget {
@@ -41,9 +39,7 @@ class _BranchManagerSalesHistoryScreenState
     }
 
     if (value is Map) {
-      return value.map(
-        (key, value) => MapEntry(key.toString(), value),
-      );
+      return value.map((key, value) => MapEntry(key.toString(), value));
     }
 
     return {};
@@ -58,15 +54,11 @@ class _BranchManagerSalesHistoryScreenState
   }
 
   DateTime? _parseDate(dynamic value) {
-    return DateTime.tryParse(
-      value?.toString() ?? '',
-    )?.toLocal();
+    return DateTime.tryParse(value?.toString() ?? '')?.toLocal();
   }
 
   bool _sameDate(DateTime a, DateTime b) {
-    return a.year == b.year &&
-        a.month == b.month &&
-        a.day == b.day;
+    return a.year == b.year && a.month == b.month && a.day == b.day;
   }
 
   String _dateText(DateTime date) {
@@ -84,9 +76,12 @@ class _BranchManagerSalesHistoryScreenState
 
   String _paymentLabel(dynamic value) {
     switch (value?.toString().toLowerCase()) {
-      case 'credit': return 'CREDIT SALE';
-      case 'cash': return 'CASH SALE';
-      default: return value?.toString().toUpperCase() ?? 'UNKNOWN';
+      case 'credit':
+        return 'CREDIT SALE';
+      case 'cash':
+        return 'CASH SALE';
+      default:
+        return value?.toString().toUpperCase() ?? 'UNKNOWN';
     }
   }
 
@@ -99,47 +94,29 @@ class _BranchManagerSalesHistoryScreenState
     try {
       final uri = Uri.parse(
         '${PlatformAdminApi.baseUrl}/api/sales/history/',
-      ).replace(
-        queryParameters: {
-          'branch_id': widget.branchId,
-        },
-      );
+      ).replace(queryParameters: {'branch_id': widget.branchId});
 
-      final response = await http.get(
-        uri,
-        headers: {
-          'Authorization': 'Token ${widget.token}',
-          'Accept': 'application/json',
-        },
-      ).timeout(const Duration(seconds: 20));
+      final response = await http
+          .get(
+            uri,
+            headers: {
+              'Authorization': 'Token ${widget.token}',
+              'Accept': 'application/json',
+            },
+          )
+          .timeout(const Duration(seconds: 20));
 
-      final decoded = jsonDecode(response.body);
-
-      if (response.statusCode < 200 ||
-          response.statusCode >= 300) {
-        throw Exception(
-          decoded is Map
-              ? (decoded['detail'] ??
-                      decoded['error'] ??
-                      'Unable to load sales history')
-                  .toString()
-              : 'Unable to load sales history',
-        );
-      }
+      final decoded = ClickCircuitErrorHandler.decodeResponse(response);
 
       dynamic records = decoded;
 
       if (decoded is Map) {
-        records = decoded['sales'] ??
-            decoded['results'] ??
-            decoded['data'] ??
-            [];
+        records =
+            decoded['sales'] ?? decoded['results'] ?? decoded['data'] ?? [];
       }
 
       if (records is! List) {
-        throw const FormatException(
-          'Invalid sales history response.',
-        );
+        throw const ClickCircuitException(ClickCircuitErrorKind.unexpected);
       }
 
       final sales = records
@@ -151,9 +128,7 @@ class _BranchManagerSalesHistoryScreenState
         final first = _parseDate(a['created_at']);
         final second = _parseDate(b['created_at']);
 
-        return (second ?? DateTime(1970)).compareTo(
-          first ?? DateTime(1970),
-        );
+        return (second ?? DateTime(1970)).compareTo(first ?? DateTime(1970));
       });
 
       if (!mounted) return;
@@ -167,10 +142,7 @@ class _BranchManagerSalesHistoryScreenState
 
       setState(() {
         _loading = false;
-        _error = error.toString().replaceFirst(
-          'Exception: ',
-          '',
-        );
+        _error = ClickCircuitErrorHandler.message(error);
       });
     }
   }
@@ -179,15 +151,11 @@ class _BranchManagerSalesHistoryScreenState
     return _sales.where((sale) {
       final date = _parseDate(sale['created_at']);
 
-      if (date == null ||
-          !_sameDate(date, _selectedDate)) {
+      if (date == null || !_sameDate(date, _selectedDate)) {
         return false;
       }
 
-      final status = sale['status']
-              ?.toString()
-              .toLowerCase() ??
-          'completed';
+      final status = sale['status']?.toString().toLowerCase() ?? 'completed';
 
       return status == 'completed';
     }).toList();
@@ -241,12 +209,8 @@ class _BranchManagerSalesHistoryScreenState
                     'Receipt: ${sale['receipt_number'] ?? sale['id'] ?? '-'}',
                   ),
                   const SizedBox(height: 8),
-                  Text(
-                    'Time: ${_timeText(_parseDate(sale['created_at']))}',
-                  ),
-                  Text(
-                    'Payment: ${_paymentLabel(sale['payment_method'])}',
-                  ),
+                  Text('Time: ${_timeText(_parseDate(sale['created_at']))}'),
+                  Text('Payment: ${_paymentLabel(sale['payment_method'])}'),
                   Text(
                     'Cashier: ${sale['cashier_name'] ?? sale['cashier'] ?? '-'}',
                   ),
@@ -256,16 +220,12 @@ class _BranchManagerSalesHistoryScreenState
 
                     return ListTile(
                       contentPadding: EdgeInsets.zero,
-                      title: Text(
-                        '${item['product_name'] ?? 'Product'}',
-                      ),
+                      title: Text('${item['product_name'] ?? 'Product'}'),
                       subtitle: Text(
                         'Quantity: ${item['quantity'] ?? '-'}'
                         ' × ${_money(item['unit_price'])}',
                       ),
-                      trailing: Text(
-                        _money(item['line_total']),
-                      ),
+                      trailing: Text(_money(item['line_total'])),
                     );
                   }),
                   const Divider(),
@@ -326,14 +286,10 @@ class _BranchManagerSalesHistoryScreenState
                   const SizedBox(height: 8),
                   Text(
                     _money(_dailyTotal),
-                    style: Theme.of(context)
-                        .textTheme
-                        .headlineMedium,
+                    style: Theme.of(context).textTheme.headlineMedium,
                   ),
                   const SizedBox(height: 6),
-                  Text(
-                    '${sales.length} completed transactions',
-                  ),
+                  Text('${sales.length} completed transactions'),
                 ],
               ),
             ),
@@ -342,9 +298,7 @@ class _BranchManagerSalesHistoryScreenState
           if (_loading)
             const Padding(
               padding: EdgeInsets.all(30),
-              child: Center(
-                child: CircularProgressIndicator(),
-              ),
+              child: Center(child: CircularProgressIndicator()),
             )
           else if (_error != null)
             Padding(
@@ -369,29 +323,20 @@ class _BranchManagerSalesHistoryScreenState
           else if (sales.isEmpty)
             const Padding(
               padding: EdgeInsets.all(30),
-              child: Center(
-                child: Text(
-                  'No sales recorded for this date.',
-                ),
-              ),
+              child: Center(child: Text('No sales recorded for this date.')),
             )
           else
             ...sales.map((sale) {
               return Card(
                 child: ListTile(
-                  title: Text(
-                    sale['receipt_number']?.toString() ??
-                        'Sale',
-                  ),
+                  title: Text(sale['receipt_number']?.toString() ?? 'Sale'),
                   subtitle: Text(
                     '${_timeText(_parseDate(sale['created_at']))}'
                     ' • ${_paymentLabel(sale['payment_method'])}',
                   ),
                   trailing: Text(
                     _money(sale['total']),
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                   onTap: () => _showReceipt(sale),
                 ),

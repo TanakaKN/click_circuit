@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../services/app_error_handler.dart';
+
 import '../services/local_auth_service.dart';
 import '../services/offline_store.dart';
 import '../services/platform_admin_api.dart';
@@ -9,7 +11,6 @@ import 'branch_manager_pos_screen.dart';
 import 'cash_out_screen.dart';
 import 'creditors_screen.dart';
 import 'login_screen.dart';
-import 'other_branch_stock_viewer.dart';
 import 'printer_settings_screen.dart';
 
 class TellerDashboard extends StatefulWidget {
@@ -95,6 +96,7 @@ class _TellerDashboardState extends State<TellerDashboard> {
         token: widget.token,
         branchId: widget.branchId,
         branchName: widget.branchName,
+        showStockQuantity: false,
       ),
     ),
   );
@@ -144,9 +146,7 @@ class _TellerDashboardState extends State<TellerDashboard> {
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(error.toString().replaceFirst('Exception: ', '')),
-          ),
+          SnackBar(content: Text(ClickCircuitErrorHandler.message(error))),
         );
       }
     } finally {
@@ -337,27 +337,6 @@ class _TellerDashboardState extends State<TellerDashboard> {
                   onTap: () => setState(() => _section = 3),
                 ),
                 _tile(
-                  title: 'Available stock',
-                  subtitle: 'Check stock at this branch',
-                  icon: Icons.inventory_2_outlined,
-                  accent: _blue,
-                  onTap: () => setState(() => _section = 1),
-                ),
-                _tile(
-                  title: 'Other Branch Stock',
-                  subtitle: 'View other branches, read-only',
-                  icon: Icons.visibility_outlined,
-                  accent: _blue,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => OtherBranchStockViewer(
-                        token: widget.token,
-                        ownBranchId: widget.branchId,
-                      ),
-                    ),
-                  ),
-                ),
-                _tile(
                   title: 'Settings',
                   subtitle: 'Password, printer and sign out',
                   icon: Icons.settings_outlined,
@@ -514,7 +493,7 @@ class _TellerStockScreenState extends State<_TellerStockScreen> {
       }
       if (!mounted) return;
       setState(() {
-        _error = error.toString().replaceFirst('Exception: ', '');
+        _error = ClickCircuitErrorHandler.message(error);
         _loading = false;
       });
     }

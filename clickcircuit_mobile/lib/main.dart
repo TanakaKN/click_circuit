@@ -4,6 +4,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:workmanager/workmanager.dart';
 
+import 'services/app_error_handler.dart';
+import 'services/local_auth_service.dart';
+import 'services/offline_store.dart';
 import 'screens/login_screen.dart';
 import 'services/transaction_sync_service.dart';
 
@@ -15,16 +18,16 @@ void syncTaskDispatcher() {
       DartPluginRegistrant.ensureInitialized();
       await TransactionSyncService.syncPending();
       if (TransactionSyncService.lastError != null) {
-        debugPrint(
-          'ClickCircuit background sync: '
-          '${TransactionSyncService.lastError}',
-        );
+        debugPrint('ClickCircuit background sync: an event remains pending.');
         return false;
       }
       return true;
     } catch (error, stackTrace) {
-      debugPrint('ClickCircuit background task failed: $error');
-      debugPrintStack(stackTrace: stackTrace);
+      ClickCircuitErrorHandler.log(
+        'background task failed',
+        error,
+        stackTrace: stackTrace,
+      );
       return false;
     }
   });
@@ -32,22 +35,63 @@ void syncTaskDispatcher() {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  ErrorWidget.builder = (_) => const Material(
+    child: Center(
+      child: Padding(
+        padding: EdgeInsets.all(24),
+        child: Text(ClickCircuitErrorHandler.unexpectedMessage),
+      ),
+    ),
+  );
+  FlutterError.onError = (details) {
+    ClickCircuitErrorHandler.log(
+      'Flutter framework failure',
+      details.exception,
+      stackTrace: details.stack,
+    );
+  };
+  var localStorageUnavailable = false;
+  try {
+    await OfflineStore.initialize();
+  } catch (error, stackTrace) {
+    localStorageUnavailable = true;
+    ClickCircuitErrorHandler.log(
+      'local storage initialization failed',
+      error,
+      stackTrace: stackTrace,
+    );
+  }
+  if (!localStorageUnavailable) {
+    try {
+      await LocalAuthService.retireCachedBranchManagers();
+    } catch (error, stackTrace) {
+      ClickCircuitErrorHandler.log(
+        'legacy offline account cleanup failed',
+        error,
+        stackTrace: stackTrace,
+      );
+    }
+  }
   if (!kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS)) {
     try {
       await Workmanager().initialize(syncTaskDispatcher);
     } catch (error, stackTrace) {
-      // Keep the login and POS usable if background scheduling fails.
-      debugPrint('ClickCircuit Workmanager initialization failed: $error');
-      debugPrintStack(stackTrace: stackTrace);
+      ClickCircuitErrorHandler.log(
+        'background sync initialization failed',
+        error,
+        stackTrace: stackTrace,
+      );
     }
   }
-  runApp(const ClickCircuitApp());
+  runApp(ClickCircuitApp(localStorageUnavailable: localStorageUnavailable));
 }
 
 class ClickCircuitApp extends StatelessWidget {
-  const ClickCircuitApp({super.key});
+  final bool localStorageUnavailable;
+
+  const ClickCircuitApp({super.key, this.localStorageUnavailable = false});
 
   @override
   Widget build(BuildContext context) {
@@ -59,6 +103,13 @@ class ClickCircuitApp extends StatelessWidget {
     return MaterialApp(
       title: 'ClickCircuit',
       debugShowCheckedModeBanner: false,
+      builder: (context, child) {
+        final mediaQuery = MediaQuery.of(context);
+        return MediaQuery(
+          data: mediaQuery.copyWith(textScaler: TextScaler.noScaling),
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(
@@ -95,7 +146,7 @@ class ClickCircuitApp extends StatelessWidget {
           centerTitle: false,
         ),
       ),
-      home: const LoginScreen(),
+      home: LoginScreen(localStorageUnavailable: localStorageUnavailable),
     );
   }
 }

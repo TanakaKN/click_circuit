@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../services/app_error_handler.dart';
 import '../services/local_auth_service.dart';
 import '../services/offline_store.dart';
 import '../services/platform_admin_api.dart';
@@ -93,7 +94,7 @@ class _CashOutScreenState extends State<CashOutScreen> {
         });
       } else {
         setState(() {
-          _error = error.toString().replaceFirst('Exception: ', '');
+          _error = ClickCircuitErrorHandler.message(error);
           _loading = false;
         });
       }
@@ -130,9 +131,7 @@ class _CashOutScreenState extends State<CashOutScreen> {
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(error.toString().replaceFirst('Exception: ', '')),
-          ),
+          SnackBar(content: Text(ClickCircuitErrorHandler.message(error))),
         );
       }
     } finally {
@@ -141,13 +140,7 @@ class _CashOutScreenState extends State<CashOutScreen> {
   }
 
   bool _isNetworkError(Object error) {
-    final message = error.toString().toLowerCase();
-    return message.contains('socketexception') ||
-        message.contains('clientexception') ||
-        message.contains('connection refused') ||
-        message.contains('failed host lookup') ||
-        message.contains('timeoutexception') ||
-        message.contains('network is unreachable');
+    return ClickCircuitErrorHandler.isSafeToQueue(error);
   }
 
   Future<void> _submit() async {
@@ -213,9 +206,7 @@ class _CashOutScreenState extends State<CashOutScreen> {
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(error.toString().replaceFirst('Exception: ', '')),
-          ),
+          SnackBar(content: Text(ClickCircuitErrorHandler.message(error))),
         );
       }
     } finally {

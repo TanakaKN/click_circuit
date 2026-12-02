@@ -1,14 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../services/app_error_handler.dart';
 import '../services/local_auth_service.dart';
+import '../services/offline_store.dart';
 import '../services/platform_admin_api.dart';
-import 'branch_manager_dashboard.dart';
 import 'platform_admin_dashboard.dart';
 import 'shop_owner_dashboard.dart';
 import 'teller_dashboard.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  final bool localStorageUnavailable;
+
+  const LoginScreen({super.key, this.localStorageUnavailable = false});
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -24,6 +29,16 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _loading = false;
   bool _showPassword = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.localStorageUnavailable) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(_showLocalStorageFailure());
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -61,28 +76,29 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   String _errorMessage(Object error) {
-    final message = error.toString().replaceFirst('Exception: ', '');
-
-    if (message.contains('SocketException') ||
-        message.contains('Connection refused')) {
-      return 'Cannot connect to the ClickCircuit server. '
-          'Check that the backend is running.';
-    }
-
-    if (message.contains('TimeoutException')) {
-      return 'The server took too long to respond.';
-    }
-
-    return message;
+    return ClickCircuitErrorHandler.message(error);
   }
 
-  bool _isNetworkUnavailable(Object error) {
-    final message = error.toString().toLowerCase();
-    return message.contains('socketexception') ||
-        message.contains('connection refused') ||
-        message.contains('failed host lookup') ||
-        message.contains('timeoutexception') ||
-        message.contains('network is unreachable');
+  Future<void> _showLocalStorageFailure() async {
+    if (!mounted) return;
+    await ClickCircuitErrorHandler.showFailureDialog(
+      context,
+      const ClickCircuitException(ClickCircuitErrorKind.localStorage),
+      onRetry: _retryLocalStorage,
+    );
+  }
+
+  Future<void> _retryLocalStorage() async {
+    try {
+      await OfflineStore.initialize();
+    } catch (error, stackTrace) {
+      ClickCircuitErrorHandler.log(
+        'local storage retry failed',
+        error,
+        stackTrace: stackTrace,
+      );
+      if (mounted) await _showLocalStorageFailure();
+    }
   }
 
   String _branchIdFrom(
@@ -226,8 +242,12 @@ class _LoginScreenState extends State<LoginScreen> {
           token: token,
           user: user,
         );
-      } catch (_) {
-        // Online sign-in remains available if this device cannot save secrets.
+      } catch (error, stackTrace) {
+        ClickCircuitErrorHandler.log(
+          'offline credential cache could not be updated',
+          error,
+          stackTrace: stackTrace,
+        );
       }
 
       if (!mounted) return;
@@ -242,7 +262,8 @@ class _LoginScreenState extends State<LoginScreen> {
     } catch (error) {
       if (!mounted) return;
 
-      if (_isNetworkUnavailable(error)) {
+      Object displayError = error;
+      if (ClickCircuitErrorHandler.isConnectionFailure(error)) {
         try {
           final localUser = await LocalAuthService.authenticateOffline(
             username: username,
@@ -268,14 +289,39 @@ class _LoginScreenState extends State<LoginScreen> {
             );
             return;
           }
-        } catch (_) {
-          // Fall through to the regular connection error below.
+        } catch (offlineError) {
+          displayError = offlineError;
         }
       }
 
+      if (!mounted) return;
+      final displayMessage = _errorMessage(displayError);
+      final localStorageFailure =
+          displayMessage == ClickCircuitErrorHandler.localStorageMessage;
+      final connectionFailure =
+          displayMessage == ClickCircuitErrorHandler.noInternetMessage ||
+          displayMessage == ClickCircuitErrorHandler.serverUnavailableMessage ||
+          displayMessage == ClickCircuitErrorHandler.timeoutMessage;
       setState(() {
-        _error = _errorMessage(error);
+        _error = displayMessage;
       });
+      if (connectionFailure || localStorageFailure) {
+        final fallbackKind = localStorageFailure
+            ? ClickCircuitErrorKind.localStorage
+            : displayMessage == ClickCircuitErrorHandler.noInternetMessage
+            ? ClickCircuitErrorKind.noInternet
+            : displayMessage == ClickCircuitErrorHandler.timeoutMessage
+            ? ClickCircuitErrorKind.timeout
+            : ClickCircuitErrorKind.serverUnavailable;
+        unawaited(
+          ClickCircuitErrorHandler.showFailureDialog(
+            context,
+            displayError,
+            fallbackKind: fallbackKind,
+            onRetry: localStorageFailure ? _retryLocalStorage : _login,
+          ),
+        );
+      }
     } finally {
       if (mounted) {
         setState(() => _loading = false);
@@ -302,42 +348,10 @@ class _LoginScreenState extends State<LoginScreen> {
     }
 
     if (normalisedRole == 'branchmanager') {
-      var branchId = _branchIdFrom(user, currentUserResponse);
-
-      if (branchId.isEmpty) {
-        branchId = _branchIdFrom(user, loginResponse);
-      }
-
-      if (branchId.isEmpty) {
-        setState(() {
-          _error =
-              'Your account is authenticated, but no '
-              'branch is assigned. Contact your shop owner.';
-        });
-        return;
-      }
-
-      var branchName = _branchNameFrom(user, currentUserResponse);
-
-      if (branchName == 'My Branch') {
-        branchName = _branchNameFrom(user, loginResponse);
-      }
-
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute<void>(
-          builder: (dashboardContext) => BranchManagerDashboard(
-            token: token,
-            branchId: branchId,
-            branchName: branchName,
-            onLogout: () {
-              Navigator.of(dashboardContext).pushAndRemoveUntil(
-                MaterialPageRoute<void>(builder: (_) => const LoginScreen()),
-                (route) => false,
-              );
-            },
-          ),
-        ),
-      );
+      setState(() {
+        _error =
+            'Branch Manager access has been retired. Please contact your Shop Owner.';
+      });
       return;
     }
 
@@ -613,9 +627,7 @@ class _FirstPasswordChangePageState extends State<_FirstPasswordChangePage> {
     } catch (error) {
       if (!mounted) return;
 
-      setState(() {
-        _error = error.toString().replaceFirst('Exception: ', '');
-      });
+      setState(() => _error = ClickCircuitErrorHandler.message(error));
     } finally {
       if (mounted) {
         setState(() => _loading = false);

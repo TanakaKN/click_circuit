@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:isar_community/isar.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'app_error_handler.dart';
+
 part 'offline_store.g.dart';
 
 @collection
@@ -56,7 +58,17 @@ class OfflineStore {
 
   static Future<Isar> get database async {
     if (_instance != null) return _instance!;
-    return _opening ??= _open();
+    final opening = _opening ??= _open();
+    try {
+      return await opening;
+    } catch (_) {
+      _opening = null;
+      rethrow;
+    }
+  }
+
+  static Future<void> initialize() async {
+    await database;
   }
 
   static Future<Isar> _open() async {
@@ -92,6 +104,19 @@ class OfflineStore {
     final decoded = jsonDecode(snapshot.payloadJson);
     if (decoded is! Map) return null;
     return decoded.map((key, value) => MapEntry(key.toString(), value));
+  }
+
+  static Future<void> removeSnapshot(String key) async {
+    final isar = await database;
+    await isar.writeTxn(() async {
+      final snapshot = await isar.offlineSnapshots
+          .where()
+          .keyEqualTo(key)
+          .findFirst();
+      if (snapshot != null) {
+        await isar.offlineSnapshots.delete(snapshot.id);
+      }
+    });
   }
 
   static Future<void> decrementCachedStock({
@@ -137,6 +162,22 @@ class OfflineStore {
     return isar.offlineUsers.where().usernameEqualTo(username).findFirst();
   }
 
+  static Future<List<String>> deactivateCachedBranchManagers() async {
+    final isar = await database;
+    final managers = await isar.offlineUsers
+        .filter()
+        .roleEqualTo('branchmanager')
+        .findAll();
+    if (managers.isEmpty) return const [];
+    await isar.writeTxn(() async {
+      for (final manager in managers) {
+        manager.active = false;
+        await isar.offlineUsers.put(manager);
+      }
+    });
+    return managers.map((manager) => manager.username).toList();
+  }
+
   static Future<void> saveEvent(OfflineEvent event) async {
     final isar = await database;
     await isar.writeTxn(() => isar.offlineEvents.put(event));
@@ -145,7 +186,7 @@ class OfflineStore {
   static Future<List<OfflineEvent>> pendingEvents() async {
     final isar = await database;
     return isar.offlineEvents
-      .filter()
+        .filter()
         .statusEqualTo('pending')
         .sortByCreatedAt()
         .findAll();
@@ -161,13 +202,10 @@ class OfflineStore {
     await isar.writeTxn(() => isar.offlineEvents.delete(event.id));
   }
 
-  static Future<void> markEventFailed(
-    OfflineEvent event,
-    Object error,
-  ) async {
+  static Future<void> markEventFailed(OfflineEvent event, Object error) async {
     final isar = await database;
     event.attempts++;
-    event.lastError = error.toString();
+    event.lastError = ClickCircuitErrorHandler.message(error);
     await isar.writeTxn(() => isar.offlineEvents.put(event));
   }
 }

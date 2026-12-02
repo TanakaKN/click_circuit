@@ -1,9 +1,8 @@
-import 'dart:convert';
-
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:unified_esc_pos_printer/unified_esc_pos_printer.dart';
 
+import 'app_error_handler.dart';
 import 'platform_admin_api.dart';
 
 class PrinterService {
@@ -56,8 +55,12 @@ class PrinterService {
     String? token,
     String? branchId,
   ) async {
-    if (token == null || branchId == null || token.isEmpty || branchId.isEmpty)
+    if (token == null ||
+        branchId == null ||
+        token.isEmpty ||
+        branchId.isEmpty) {
       return {};
+    }
     try {
       final response = await http
           .get(
@@ -67,13 +70,30 @@ class PrinterService {
             headers: {'Authorization': 'Token $token'},
           )
           .timeout(const Duration(seconds: 8));
-      if (response.statusCode != 200) return {};
-      final data = jsonDecode(response.body);
-      if (data is! Map) return {};
+      if (response.statusCode != 200) {
+        ClickCircuitErrorHandler.log(
+          'receipt configuration request failed',
+          ClickCircuitErrorHandler.responseException(response),
+        );
+        return {};
+      }
+      final data = ClickCircuitErrorHandler.decodeResponse(response);
+      if (data is! Map) {
+        ClickCircuitErrorHandler.log(
+          'receipt configuration response was invalid',
+          const ClickCircuitException(ClickCircuitErrorKind.unexpected),
+        );
+        return {};
+      }
       return data.map(
         (key, value) => MapEntry(key.toString(), value?.toString() ?? ''),
       );
-    } catch (_) {
+    } catch (error, stackTrace) {
+      ClickCircuitErrorHandler.log(
+        'receipt configuration unavailable; using receipt defaults',
+        error,
+        stackTrace: stackTrace,
+      );
       return {};
     }
   }
@@ -123,8 +143,9 @@ class PrinterService {
     );
     for (final key in ['phone_numbers', 'address']) {
       final value = config[key];
-      if (value != null && value.trim().isNotEmpty)
+      if (value != null && value.trim().isNotEmpty) {
         ticket.text(value, align: PrintAlign.center);
+      }
     }
     ticket.separator();
   }
@@ -188,8 +209,9 @@ class PrinterService {
         style: const PrintTextStyle(bold: true),
       );
       ticket.text('Receipt: $receiptNumber');
-      if (tellerName != null && tellerName.isNotEmpty)
+      if (tellerName != null && tellerName.isNotEmpty) {
         ticket.text('Teller: $tellerName');
+      }
       ticket.separator();
       for (final item in items) {
         final name = item['product_name']?.toString() ?? 'Product';
@@ -248,8 +270,9 @@ class PrinterService {
         style: const PrintTextStyle(bold: true),
       );
       ticket.text('Receipt: $receiptReference');
-      if (tellerName != null && tellerName.isNotEmpty)
+      if (tellerName != null && tellerName.isNotEmpty) {
         ticket.text('Teller: $tellerName');
+      }
       ticket.text('Creditor: $creditorName');
       ticket.text('Method: ${paymentMethod.toUpperCase()}');
       ticket.separator();

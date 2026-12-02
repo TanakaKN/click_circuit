@@ -187,8 +187,8 @@ class CreditorAccountDetailView(APIView):
         creditor = self.get_creditor(request, creditor_id)
 
         transactions = creditor.transactions.select_related(
-            "branch", "recorded_by"
-        ).order_by("-occurred_at")
+            "branch", "recorded_by", "stock_transfer"
+        ).prefetch_related("stock_transfer__items").order_by("-occurred_at")
 
         payments = creditor.payments.select_related(
             "branch", "received_by"
@@ -208,6 +208,37 @@ class CreditorAccountDetailView(APIView):
                     "description": item.description,
                     "recorded_by": item.recorded_by.username,
                     "created_at": item.occurred_at,
+                    "stock_transfer": (
+                        {
+                            "reference": item.stock_transfer.reference,
+                            "transfer_type": item.stock_transfer.transfer_type,
+                            "source_branch": item.stock_transfer.source_branch_name,
+                            "performed_by": item.stock_transfer.performed_by_username,
+                            "reason": item.stock_transfer.reason,
+                            "total_cost": str(item.stock_transfer.total_cost),
+                            "balance_before": (
+                                str(item.stock_transfer.creditor_balance_before)
+                                if item.stock_transfer.creditor_balance_before is not None
+                                else None
+                            ),
+                            "balance_after": (
+                                str(item.stock_transfer.creditor_balance_after)
+                                if item.stock_transfer.creditor_balance_after is not None
+                                else None
+                            ),
+                            "items": [
+                                {
+                                    "product_name": transfer_item.product_name,
+                                    "product_sku": transfer_item.product_sku,
+                                    "quantity": str(transfer_item.quantity),
+                                    "unit_cost_price": str(transfer_item.unit_cost_price),
+                                    "total_cost": str(transfer_item.total_cost),
+                                }
+                                for transfer_item in item.stock_transfer.items.all()
+                            ],
+                        }
+                        if item.stock_transfer_id else None
+                    ),
                 }
                 for item in transactions
             ],

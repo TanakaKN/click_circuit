@@ -66,6 +66,7 @@ class Creditor(models.Model):
             transaction_type__in=[
                 CreditTransaction.TransactionType.CREDIT_SALE,
                 CreditTransaction.TransactionType.DEBIT_ADJUSTMENT,
+                CreditTransaction.TransactionType.STOCK_TRANSFER,
             ]
         ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
 
@@ -95,6 +96,7 @@ class CreditTransaction(models.Model):
         DEBIT_ADJUSTMENT = "debit_adjustment", "Debt increase adjustment"
         CREDIT_ADJUSTMENT = "credit_adjustment", "Debt reduction adjustment"
         SALE_RETURN = "sale_return", "Sale return"
+        STOCK_TRANSFER = "stock_transfer", "Stock transfer"
 
     id = models.UUIDField(
         primary_key=True,
@@ -126,6 +128,13 @@ class CreditTransaction(models.Model):
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
         related_name="recorded_creditor_transactions",
+    )
+    stock_transfer = models.OneToOneField(
+        "inventory.StockTransfer",
+        on_delete=models.PROTECT,
+        related_name="creditor_transaction",
+        null=True,
+        blank=True,
     )
     occurred_at = models.DateTimeField(default=timezone.now, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)

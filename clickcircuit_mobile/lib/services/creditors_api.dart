@@ -1,8 +1,8 @@
-
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'app_error_handler.dart';
 import 'platform_admin_api.dart';
 
 class CreditorsApi {
@@ -29,9 +29,7 @@ class CreditorsApi {
     try {
       switch (method) {
         case 'GET':
-          response = await http
-              .get(uri, headers: headers)
-              .timeout(_timeout);
+          response = await http.get(uri, headers: headers).timeout(_timeout);
           break;
 
         case 'POST':
@@ -55,89 +53,37 @@ class CreditorsApi {
           break;
 
         case 'DELETE':
-          response = await http
-              .delete(uri, headers: headers)
-              .timeout(_timeout);
+          response = await http.delete(uri, headers: headers).timeout(_timeout);
           break;
 
         default:
           throw ArgumentError('Unsupported HTTP method: $method');
       }
-    } on http.ClientException {
-      throw Exception(
-        'Could not connect to the server. '
-        'Check your connection and try again.',
-      );
     } on FormatException {
-      throw Exception('The server address or request is invalid.');
+      throw const ClickCircuitException(ClickCircuitErrorKind.unexpected);
     } on Exception catch (e) {
       if (e is http.RequestAbortedException) {
-        throw Exception('The request was interrupted. Please try again.');
+        throw const ClickCircuitException(
+          ClickCircuitErrorKind.serverUnavailable,
+        );
       }
       rethrow;
     }
 
     // Some DELETE endpoints return HTTP 204 with no response body.
     if (response.statusCode == 204) {
-      return <String, dynamic>{
-        'message': 'Operation completed successfully.',
-      };
+      return <String, dynamic>{'message': 'Operation completed successfully.'};
     }
 
-    dynamic decoded;
-
-    try {
-      decoded = jsonDecode(response.body);
-    } on FormatException {
-      if (response.statusCode >= 200 &&
-          response.statusCode < 300 &&
-          response.body.trim().isEmpty) {
-        return <String, dynamic>{
-          'message': 'Operation completed successfully.',
-        };
-      }
-
-      throw Exception(
-        'The server returned an invalid response '
-        '(HTTP ${response.statusCode}).',
-      );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw ClickCircuitErrorHandler.responseException(response);
     }
-
-    if (response.statusCode >= 200 && response.statusCode < 300) {
-      if (decoded is Map) {
-        return Map<String, dynamic>.from(decoded);
-      }
-
-      throw Exception('Unexpected response format from the server.');
+    if (response.body.trim().isEmpty) {
+      return <String, dynamic>{'message': 'Operation completed successfully.'};
     }
-
-    if (decoded is Map) {
-      final messages = <String>[];
-
-      void collectMessages(dynamic value) {
-        if (value is String) {
-          if (value.trim().isNotEmpty) {
-            messages.add(value.trim());
-          }
-        } else if (value is List) {
-          for (final item in value) {
-            collectMessages(item);
-          }
-        } else if (value is Map) {
-          for (final item in value.values) {
-            collectMessages(item);
-          }
-        }
-      }
-
-      collectMessages(decoded);
-
-      if (messages.isNotEmpty) {
-        throw Exception(messages.join('\n'));
-      }
-    }
-
-    throw Exception('Request failed (HTTP ${response.statusCode}).');
+    final decoded = ClickCircuitErrorHandler.decodeResponse(response);
+    if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    throw const ClickCircuitException(ClickCircuitErrorKind.unexpected);
   }
 
   // ------------------------------------------------------------
@@ -145,9 +91,7 @@ class CreditorsApi {
   // GET /api/creditors/accounts/
   // ------------------------------------------------------------
 
-  static Future<Map<String, dynamic>> getCreditors({
-    required String token,
-  }) {
+  static Future<Map<String, dynamic>> getCreditors({required String token}) {
     return _request(
       method: 'GET',
       path: '/api/creditors/accounts/',
@@ -273,11 +217,8 @@ class CreditorsApi {
     required String reason,
     String reference = '',
   }) {
-    if (adjustmentType != 'increase' &&
-        adjustmentType != 'decrease') {
-      throw ArgumentError(
-        'Adjustment type must be increase or decrease.',
-      );
+    if (adjustmentType != 'increase' && adjustmentType != 'decrease') {
+      throw ArgumentError('Adjustment type must be increase or decrease.');
     }
 
     if (branchId.trim().isEmpty) {

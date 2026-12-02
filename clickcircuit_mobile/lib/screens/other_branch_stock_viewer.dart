@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../services/app_error_handler.dart';
+
 import '../services/platform_admin_api.dart';
 import '../utils/clickcircuit_formatters.dart';
 
@@ -58,7 +60,7 @@ class _OtherBranchStockViewerState extends State<OtherBranchStockViewer> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        error = e.toString().replaceFirst('Exception: ', '');
+        error = ClickCircuitErrorHandler.message(e);
         loading = false;
       });
     }

@@ -1,6 +1,7 @@
 
 import 'package:flutter/material.dart';
 
+import '../services/app_error_handler.dart';
 import '../services/platform_admin_api.dart';
 
 class FirstPasswordChangeScreen extends StatefulWidget {
@@ -93,10 +94,7 @@ class _FirstPasswordChangeScreenState
       if (!mounted) return;
 
       setState(() {
-        _error = error.toString().replaceFirst(
-          'Exception: ',
-          '',
-        );
+        _error = ClickCircuitErrorHandler.message(error);
       });
     } finally {
       if (mounted) {

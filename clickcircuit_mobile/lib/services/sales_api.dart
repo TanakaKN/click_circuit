@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'app_error_handler.dart';
 import 'platform_admin_api.dart';
 
 /// API client for POS checkout operations.
@@ -29,21 +30,23 @@ class SalesApi {
     if (items.isEmpty) {
       throw ArgumentError('Add at least one product before checkout.');
     }
-    if (paymentMethod == 'credit' && (creditorId == null || creditorId.trim().isEmpty)) {
+    if (paymentMethod == 'credit' &&
+        (creditorId == null || creditorId.trim().isEmpty)) {
       throw ArgumentError('Select a creditor for a credit sale.');
     }
 
     final normalizedItems = <Map<String, dynamic>>[];
     for (final item in items) {
-      final productId = (item['productId'] ?? item['product_id'] ?? '').toString().trim();
+      final productId = (item['productId'] ?? item['product_id'] ?? '')
+          .toString()
+          .trim();
       final quantity = num.tryParse((item['quantity'] ?? '').toString());
       if (productId.isEmpty || quantity == null || quantity <= 0) {
-        throw ArgumentError('Each sale item needs a product and a quantity greater than zero.');
+        throw ArgumentError(
+          'Each sale item needs a product and a quantity greater than zero.',
+        );
       }
-      normalizedItems.add({
-        'product_id': productId,
-        'quantity': quantity,
-      });
+      normalizedItems.add({'product_id': productId, 'quantity': quantity});
     }
 
     final body = <String, dynamic>{
@@ -67,44 +70,8 @@ class SalesApi {
         )
         .timeout(const Duration(seconds: 20));
 
-    dynamic decoded;
-    try {
-      decoded = jsonDecode(response.body);
-    } on FormatException {
-      throw Exception(
-        'The sales server returned an invalid response (HTTP ${response.statusCode}).',
-      );
-    }
-
-    if (response.statusCode >= 200 && response.statusCode < 300) {
-      if (decoded is Map) {
-        return Map<String, dynamic>.from(decoded);
-      }
-      throw Exception('The sales server returned an unexpected response format.');
-    }
-
-    if (decoded is Map) {
-      final messages = <String>[];
-      void collect(dynamic value) {
-        if (value is String && value.trim().isNotEmpty) {
-          messages.add(value.trim());
-        } else if (value is List) {
-          for (final entry in value) {
-            collect(entry);
-          }
-        } else if (value is Map) {
-          for (final entry in value.values) {
-            collect(entry);
-          }
-        }
-      }
-
-      collect(decoded);
-      if (messages.isNotEmpty) {
-        throw Exception(messages.join('\n'));
-      }
-    }
-
-    throw Exception('Checkout failed (HTTP ${response.statusCode}).');
+    final decoded = ClickCircuitErrorHandler.decodeResponse(response);
+    if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    throw const ClickCircuitException(ClickCircuitErrorKind.unexpected);
   }
 }

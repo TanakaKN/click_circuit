@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
+import '../services/app_error_handler.dart';
 import '../services/branch_manager_pos_catalogue.dart';
 import '../services/local_auth_service.dart';
 import '../services/offline_store.dart';
@@ -15,12 +16,14 @@ class BranchManagerPosScreen extends StatefulWidget {
   final String token;
   final String branchId;
   final String branchName;
+  final bool showStockQuantity;
 
   const BranchManagerPosScreen({
     super.key,
     required this.token,
     required this.branchId,
     this.branchName = 'Branch',
+    this.showStockQuantity = true,
   });
 
   @override
@@ -102,17 +105,11 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
   }
 
   String _errorMessage(Object error) {
-    return error.toString().replaceFirst('Exception: ', '');
+    return ClickCircuitErrorHandler.message(error);
   }
 
   bool _isNetworkError(Object error) {
-    final message = error.toString().toLowerCase();
-    return message.contains('socketexception') ||
-        message.contains('clientexception') ||
-        message.contains('connection refused') ||
-        message.contains('failed host lookup') ||
-        message.contains('timeoutexception') ||
-        message.contains('network is unreachable');
+    return ClickCircuitErrorHandler.isSafeToQueue(error);
   }
 
   void _message(String text) {
@@ -137,36 +134,12 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
         )
         .timeout(const Duration(seconds: 30));
 
-    dynamic decoded;
-
-    try {
-      decoded = jsonDecode(response.body);
-    } catch (_) {
-      throw Exception(
-        'Invalid server response '
-        '(HTTP ${response.statusCode}).',
-      );
-    }
-
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      if (decoded is Map) {
-        final message =
-            decoded['detail'] ??
-            decoded['error'] ??
-            decoded['message'] ??
-            decoded.toString();
-
-        throw Exception(message.toString());
-      }
-
-      throw Exception('Request failed (HTTP ${response.statusCode}).');
-    }
+    final decoded = ClickCircuitErrorHandler.decodeResponse(response);
 
     if (decoded is Map) {
       return _asMap(decoded);
     }
-
-    return {'data': decoded};
+    throw const ClickCircuitException(ClickCircuitErrorKind.unexpected);
   }
 
   Future<Map<String, dynamic>> _get(String path) async {
@@ -180,31 +153,14 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
         )
         .timeout(const Duration(seconds: 20));
 
-    dynamic decoded;
-
-    try {
-      decoded = jsonDecode(response.body);
-    } catch (_) {
-      throw Exception(
-        'Invalid server response '
-        '(HTTP ${response.statusCode}).',
-      );
-    }
-
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw Exception(
-        decoded is Map
-            ? (decoded['detail'] ?? decoded['error'] ?? 'Request failed')
-                  .toString()
-            : 'Request failed (HTTP ${response.statusCode}).',
-      );
-    }
+    final decoded = ClickCircuitErrorHandler.decodeResponse(response);
 
     if (decoded is Map) {
       return _asMap(decoded);
     }
 
-    return {'results': decoded};
+    if (decoded is List) return {'results': decoded};
+    throw const ClickCircuitException(ClickCircuitErrorKind.unexpected);
   }
 
   Future<void> _loadCatalogue() async {
@@ -573,7 +529,7 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
                 (completedPaid - completedTotal).toStringAsFixed(2),
           );
         } catch (error) {
-          printError = error.toString().replaceFirst('Bad state: ', '');
+          printError = ClickCircuitErrorHandler.message(error);
         }
       }
 
@@ -683,16 +639,34 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
     setState(() => _processing = true);
 
     try {
-      final paymentResult = await _post('/api/creditors/payments/', {
+      final eventId = TransactionSyncService.newEventId();
+      final paymentPayload = <String, dynamic>{
+        'client_event_id': eventId,
+        'client_created_at': DateTime.now().toUtc().toIso8601String(),
         'creditor_id': _id(creditor['id']),
         'branch_id': widget.branchId,
         'amount': amount.toStringAsFixed(2),
         'payment_method': method,
         'receipt_reference': reference,
         'notes': notes,
-      });
+      };
+      late Map<String, dynamic> paymentResult;
+      var queuedOffline = false;
+      try {
+        paymentResult = await _post('/api/creditors/payments/', paymentPayload);
+      } catch (error) {
+        if (!_isNetworkError(error)) rethrow;
+        queuedOffline = true;
+        await TransactionSyncService.enqueue(
+          eventType: 'credit_payment',
+          actorUsername: await LocalAuthService.activeUsername() ?? '',
+          eventId: eventId,
+          payload: paymentPayload,
+        );
+        paymentResult = const {};
+      }
 
-      if (await PrinterService.savedDevice() != null) {
+      if (!queuedOffline && await PrinterService.savedDevice() != null) {
         try {
           final updated = _asMap(paymentResult['creditor']);
           await PrinterService.printCreditorPaymentReceipt(
@@ -709,12 +683,17 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
             tellerName: await LocalAuthService.activeUsername(),
           );
         } catch (printError) {
-          _message('Payment saved but printing failed: $printError');
+          _message(
+            'Payment saved but printing failed: '
+            '${ClickCircuitErrorHandler.message(printError)}',
+          );
         }
       }
       _message(
-        'Creditor repayment recorded: '
-        '${PosFormatters.formatMoney(amount)}',
+        queuedOffline
+            ? 'Repayment saved offline and pending sync.'
+            : 'Creditor repayment recorded: '
+                  '${PosFormatters.formatMoney(amount)}',
       );
     } catch (error) {
       _message(_errorMessage(error));
@@ -723,83 +702,6 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
         setState(() => _processing = false);
       }
     }
-  }
-
-  Widget _productCard(PosCatalogueItem product) {
-    final cartQuantity = _cart[product.id] ?? 0;
-
-    final canAdd = BranchManagerPosCatalogue.canSell(
-      product: product,
-      cartQuantity: cartQuantity,
-    );
-
-    return Card(
-      child: InkWell(
-        onTap: canAdd ? () => _addToCart(product) : null,
-        borderRadius: BorderRadius.circular(12),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      product.name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 15,
-                      ),
-                    ),
-                    const SizedBox(height: 5),
-                    Text(
-                      product.sku,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
-                ),
-              ),
-              Text(
-                product.priceLabel,
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 17,
-                ),
-              ),
-              const SizedBox(height: 7),
-              Text(
-                product.inStock
-                    ? '${product.availableQuantity} available'
-                    : 'OUT OF STOCK',
-                style: TextStyle(
-                  color: product.inStock ? Colors.green : Colors.red,
-                  fontWeight: FontWeight.w600,
-                  fontSize: 12,
-                ),
-              ),
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.tonal(
-                  onPressed: canAdd ? () => _addToCart(product) : null,
-                  child: Text(
-                    cartQuantity > 0
-                        ? 'Add more ($cartQuantity)'
-                        : 'Add to cart',
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 
   Widget _cartPanel() {
@@ -1042,7 +944,9 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
                           overflow: TextOverflow.ellipsis,
                         ),
                         subtitle: Text(
-                          '${product.priceLabel} · ${product.quantityLabel} in stock',
+                          widget.showStockQuantity
+                              ? '${product.priceLabel} · ${product.quantityLabel} in stock'
+                              : product.priceLabel,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),

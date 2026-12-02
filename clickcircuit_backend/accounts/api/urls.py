@@ -9,6 +9,7 @@ from .views import (
     LoginView,
     PlatformAdminCheckView,
     StaffListCreateView,
+    StaffBranchAssignmentView,
     StaffPasswordResetView,
     StaffStatusView,
 )
@@ -47,5 +48,10 @@ urlpatterns = [
         "staff/<int:user_id>/status/",
         StaffStatusView.as_view(),
         name="staff-status",
+    ),
+    path(
+        "staff/<int:user_id>/branch/",
+        StaffBranchAssignmentView.as_view(),
+        name="staff-branch-assignment",
     ),
 ]

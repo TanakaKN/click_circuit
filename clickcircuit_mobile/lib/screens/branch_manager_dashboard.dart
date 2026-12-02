@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../services/app_error_handler.dart';
+
 import '../services/platform_admin_api.dart';
 import '../services/transaction_sync_service.dart';
 import 'account_settings_screen.dart';
@@ -13,6 +15,7 @@ import 'login_screen.dart';
 import 'other_branch_stock_viewer.dart';
 import 'product_management_screen.dart';
 import 'receipt_configuration_screen.dart';
+import 'daily_cash_accounts_screen.dart';
 
 class BranchManagerDashboard extends StatefulWidget {
   final String token;
@@ -119,7 +122,7 @@ class _BranchManagerDashboardState extends State<BranchManagerDashboard> {
   }
 
   String _errorText(Object error) {
-    return error.toString().replaceFirst('Exception: ', '');
+    return ClickCircuitErrorHandler.message(error);
   }
 
   void _message(String text) {
@@ -501,31 +504,6 @@ class _BranchManagerDashboardState extends State<BranchManagerDashboard> {
     }
   }
 
-  Widget _moduleCard({
-    required String title,
-    required String subtitle,
-    required IconData icon,
-    required VoidCallback onTap,
-  }) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 10,
-        ),
-        leading: CircleAvatar(child: Icon(icon)),
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
-        subtitle: Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: Text(subtitle),
-        ),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: onTap,
-      ),
-    );
-  }
-
   static const _blue = Color(0xFF155EEF);
   static const _orange = Color(0xFFFF8A00);
   static const _ink = Color(0xFF172033);
@@ -645,6 +623,19 @@ class _BranchManagerDashboardState extends State<BranchManagerDashboard> {
         icon: Icons.groups_rounded,
         accent: _blue,
         onTap: _openStaff,
+      ),
+      _dashboardTile(
+        title: 'DAILY CASH ACCOUNTS',
+        description: 'Teller cashboxes and credit sales',
+        icon: Icons.account_balance_wallet_outlined,
+        accent: _orange,
+        onTap: () => _pushScreen(
+          DailyCashAccountsScreen(
+            token: widget.token,
+            branchId: widget.branchId,
+            allowBranchSelection: false,
+          ),
+        ),
       ),
       _dashboardTile(
         title: 'Other Branch Stock',
@@ -943,6 +934,12 @@ class _BranchManagerDashboardState extends State<BranchManagerDashboard> {
             Expanded(child: AccountSettingsScreen(token: widget.token)),
           ],
         );
+      case 6:
+        return DailyCashAccountsScreen(
+          token: widget.token,
+          branchId: widget.branchId,
+          allowBranchSelection: false,
+        );
       default:
         return _dashboardHome();
     }
@@ -956,6 +953,8 @@ class _BranchManagerDashboardState extends State<BranchManagerDashboard> {
         return 'Staff Management';
       case 5:
         return 'Settings';
+      case 6:
+        return 'DAILY CASH ACCOUNTS';
       default:
         return 'ClickCircuit';
     }

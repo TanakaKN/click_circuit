@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../services/app_error_handler.dart';
+
 import '../services/platform_admin_api.dart';
 import '../services/local_auth_service.dart';
 import 'printer_settings_screen.dart';
@@ -9,7 +11,11 @@ class AccountSettingsScreen extends StatelessWidget {
   final String token;
   final String? receiptBranchId;
 
-  const AccountSettingsScreen({super.key, required this.token, this.receiptBranchId});
+  const AccountSettingsScreen({
+    super.key,
+    required this.token,
+    this.receiptBranchId,
+  });
 
   Future<void> _changePassword(BuildContext context) async {
     final values = await showDialog<List<String>>(
@@ -39,7 +45,7 @@ class AccountSettingsScreen extends StatelessWidget {
     } catch (error) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(error.toString().replaceFirst('Exception: ', ''))),
+          SnackBar(content: Text(ClickCircuitErrorHandler.message(error))),
         );
       }
     }
@@ -51,15 +57,24 @@ class AccountSettingsScreen extends StatelessWidget {
       padding: const EdgeInsets.all(16),
       children: [
         if (receiptBranchId != null && receiptBranchId!.isNotEmpty)
-          Card(child: ListTile(
-            leading: const Icon(Icons.receipt_long_outlined),
-            title: const Text('Receipt configuration'),
-            subtitle: const Text('Business header, branch details and footer'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-              builder: (_) => ReceiptConfigurationScreen(token: token, branchId: receiptBranchId!),
-            )),
-          )),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.receipt_long_outlined),
+              title: const Text('Receipt configuration'),
+              subtitle: const Text(
+                'Business header, branch details and footer',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => ReceiptConfigurationScreen(
+                    token: token,
+                    branchId: receiptBranchId!,
+                  ),
+                ),
+              ),
+            ),
+          ),
         Card(
           elevation: 0,
           child: ListTile(
@@ -123,7 +138,9 @@ class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
               TextFormField(
                 controller: _current,
                 obscureText: true,
-                decoration: const InputDecoration(labelText: 'Current password'),
+                decoration: const InputDecoration(
+                  labelText: 'Current password',
+                ),
                 validator: (value) => value == null || value.isEmpty
                     ? 'Enter your current password.'
                     : null,
@@ -139,21 +156,29 @@ class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
               TextFormField(
                 controller: _confirm,
                 obscureText: true,
-                decoration: const InputDecoration(labelText: 'Confirm password'),
-                validator: (value) => value != _next.text
-                    ? 'Passwords do not match.'
-                    : null,
+                decoration: const InputDecoration(
+                  labelText: 'Confirm password',
+                ),
+                validator: (value) =>
+                    value != _next.text ? 'Passwords do not match.' : null,
               ),
             ],
           ),
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
         FilledButton(
           onPressed: () {
             if (_formKey.currentState!.validate()) {
-              Navigator.pop(context, [_current.text, _next.text, _confirm.text]);
+              Navigator.pop(context, [
+                _current.text,
+                _next.text,
+                _confirm.text,
+              ]);
             }
           },
           child: const Text('Update password'),

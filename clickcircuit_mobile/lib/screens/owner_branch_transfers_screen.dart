@@ -1,15 +1,13 @@
-
 import 'package:flutter/material.dart';
+
+import '../services/app_error_handler.dart';
 
 import '../services/platform_admin_api.dart';
 
 class OwnerBranchTransfersScreen extends StatefulWidget {
   final String initialToken;
 
-  const OwnerBranchTransfersScreen({
-    super.key,
-    required this.initialToken,
-  });
+  const OwnerBranchTransfersScreen({super.key, required this.initialToken});
 
   @override
   State<OwnerBranchTransfersScreen> createState() =>
@@ -44,24 +42,17 @@ class _OwnerBranchTransfersScreenState
     });
 
     try {
-      final response =
-          await PlatformAdminApi.getBranchTransfers(
-        token: _token,
-      );
+      final response = await PlatformAdminApi.getBranchTransfers(token: _token);
 
       final rawTransfers = response['results'];
 
       if (rawTransfers is! List) {
-        throw Exception(
-          'The server returned an unexpected transfer format.',
-        );
+        throw Exception('The server returned an unexpected transfer format.');
       }
 
       final transfers = rawTransfers
           .whereType<Map>()
-          .map(
-            (item) => Map<String, dynamic>.from(item),
-          )
+          .map((item) => Map<String, dynamic>.from(item))
           .toList();
 
       if (!mounted) return;
@@ -74,7 +65,7 @@ class _OwnerBranchTransfersScreenState
       if (!mounted) return;
 
       setState(() {
-        _error = e.toString().replaceFirst('Exception: ', '');
+        _error = ClickCircuitErrorHandler.message(e);
         _loading = false;
       });
     }
@@ -93,8 +84,7 @@ class _OwnerBranchTransfersScreenState
 
     final notesController = TextEditingController();
 
-    final decisionLabel =
-        decision == 'approved' ? 'Approve' : 'Reject';
+    final decisionLabel = decision == 'approved' ? 'Approve' : 'Reject';
 
     final notes = await showDialog<String>(
       context: context,
@@ -108,9 +98,9 @@ class _OwnerBranchTransfersScreenState
               Text(
                 decision == 'approved'
                     ? 'Confirm that you want to approve this '
-                        'employee transfer.'
+                          'employee transfer.'
                     : 'Confirm that you want to reject this '
-                        'employee transfer.',
+                          'employee transfer.',
               ),
               const SizedBox(height: 16),
               TextField(
@@ -126,8 +116,7 @@ class _OwnerBranchTransfersScreenState
           ),
           actions: [
             TextButton(
-              onPressed: () =>
-                  Navigator.of(dialogContext).pop(),
+              onPressed: () => Navigator.of(dialogContext).pop(),
               child: const Text('Cancel'),
             ),
             FilledButton(
@@ -137,9 +126,7 @@ class _OwnerBranchTransfersScreenState
                     : const Color(0xFFB42318),
               ),
               onPressed: () {
-                Navigator.of(dialogContext).pop(
-                  notesController.text.trim(),
-                );
+                Navigator.of(dialogContext).pop(notesController.text.trim());
               },
               child: Text(decisionLabel),
             ),
@@ -172,16 +159,14 @@ class _OwnerBranchTransfersScreenState
     } catch (e) {
       if (!mounted) return;
 
-      _showMessage(
-        e.toString().replaceFirst('Exception: ', ''),
-      );
+      _showMessage(ClickCircuitErrorHandler.message(e));
     }
   }
 
   void _showMessage(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   Color _statusColor(String status) {
@@ -201,10 +186,7 @@ class _OwnerBranchTransfersScreenState
     final color = _statusColor(status);
 
     return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 10,
-        vertical: 6,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.10),
         borderRadius: BorderRadius.circular(20),
@@ -220,30 +202,22 @@ class _OwnerBranchTransfersScreenState
     );
   }
 
-  Widget _buildTransferCard(
-    Map<String, dynamic> transfer,
-  ) {
-    final status =
-        transfer['status']?.toString() ?? 'unknown';
+  Widget _buildTransferCard(Map<String, dynamic> transfer) {
+    final status = transfer['status']?.toString() ?? 'unknown';
 
     final employee =
-        transfer['employee_username']?.toString() ??
-        'Unknown employee';
+        transfer['employee_username']?.toString() ?? 'Unknown employee';
 
     final currentBranch =
-        transfer['current_branch_name']?.toString() ??
-        'Unknown branch';
+        transfer['current_branch_name']?.toString() ?? 'Unknown branch';
 
     final destinationBranch =
-        transfer['destination_branch_name']?.toString() ??
-        'Unknown branch';
+        transfer['destination_branch_name']?.toString() ?? 'Unknown branch';
 
     final requestedBy =
-        transfer['requested_by_username']?.toString() ??
-        'Unknown requester';
+        transfer['requested_by_username']?.toString() ?? 'Unknown requester';
 
-    final notes =
-        transfer['decision_notes']?.toString() ?? '';
+    final notes = transfer['decision_notes']?.toString() ?? '';
 
     final isPending = status.toLowerCase() == 'pending';
 
@@ -278,8 +252,7 @@ class _OwnerBranchTransfersScreenState
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
-                    crossAxisAlignment:
-                        CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
                         employee,
@@ -334,34 +307,22 @@ class _OwnerBranchTransfersScreenState
                 children: [
                   Expanded(
                     child: OutlinedButton.icon(
-                      onPressed: () => _reviewTransfer(
-                        transfer,
-                        'rejected',
-                      ),
-                      icon: const Icon(
-                        Icons.close_rounded,
-                      ),
+                      onPressed: () => _reviewTransfer(transfer, 'rejected'),
+                      icon: const Icon(Icons.close_rounded),
                       label: const Text('Reject'),
                       style: OutlinedButton.styleFrom(
-                        foregroundColor:
-                            const Color(0xFFB42318),
+                        foregroundColor: const Color(0xFFB42318),
                       ),
                     ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: FilledButton.icon(
-                      onPressed: () => _reviewTransfer(
-                        transfer,
-                        'approved',
-                      ),
-                      icon: const Icon(
-                        Icons.check_rounded,
-                      ),
+                      onPressed: () => _reviewTransfer(transfer, 'approved'),
+                      icon: const Icon(Icons.check_rounded),
                       label: const Text('Approve'),
                       style: FilledButton.styleFrom(
-                        backgroundColor:
-                            const Color(0xFF067647),
+                        backgroundColor: const Color(0xFF067647),
                       ),
                     ),
                   ),
@@ -382,11 +343,7 @@ class _OwnerBranchTransfersScreenState
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(
-          icon,
-          size: 20,
-          color: Colors.grey.shade600,
-        ),
+        Icon(icon, size: 20, color: Colors.grey.shade600),
         const SizedBox(width: 10),
         Expanded(
           child: Column(
@@ -394,10 +351,7 @@ class _OwnerBranchTransfersScreenState
             children: [
               Text(
                 label,
-                style: TextStyle(
-                  color: Colors.grey.shade600,
-                  fontSize: 12,
-                ),
+                style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
               ),
               const SizedBox(height: 3),
               Text(
@@ -416,9 +370,7 @@ class _OwnerBranchTransfersScreenState
 
   Widget _buildBody() {
     if (_loading) {
-      return const Center(
-        child: CircularProgressIndicator(),
-      );
+      return const Center(child: CircularProgressIndicator());
     }
 
     if (_error != null) {
@@ -434,10 +386,7 @@ class _OwnerBranchTransfersScreenState
                 size: 42,
               ),
               const SizedBox(height: 12),
-              Text(
-                _error!,
-                textAlign: TextAlign.center,
-              ),
+              Text(_error!, textAlign: TextAlign.center),
               const SizedBox(height: 16),
               FilledButton.icon(
                 onPressed: _loadTransfers,
@@ -451,11 +400,7 @@ class _OwnerBranchTransfersScreenState
     }
 
     final pendingCount = _transfers
-        .where(
-          (item) =>
-              item['status']?.toString().toLowerCase() ==
-              'pending',
-        )
+        .where((item) => item['status']?.toString().toLowerCase() == 'pending')
         .length;
 
     if (_transfers.isEmpty) {
@@ -466,11 +411,7 @@ class _OwnerBranchTransfersScreenState
           padding: const EdgeInsets.all(24),
           children: const [
             SizedBox(height: 90),
-            Icon(
-              Icons.swap_horiz_rounded,
-              size: 60,
-              color: Color(0xFF98A2B3),
-            ),
+            Icon(Icons.swap_horiz_rounded, size: 60, color: Color(0xFF98A2B3)),
             SizedBox(height: 16),
             Text(
               'No transfer requests yet',
@@ -514,8 +455,7 @@ class _OwnerBranchTransfersScreenState
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(
-                    crossAxisAlignment:
-                        CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text(
                         'Pending approvals',

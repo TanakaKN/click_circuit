@@ -5,10 +5,9 @@ import string
 from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
-from rest_framework import status
-from rest_framework.authentication import TokenAuthentication
+from rest_framework import serializers, status
 from rest_framework.authtoken.models import Token
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -16,6 +15,7 @@ from rest_framework.views import APIView
 
 from shops.models import Branch, BranchStaffAssignment, Shop
 from accounts.models import AuditLog
+from .authentication import ActiveRoleTokenAuthentication
 from .serializers import (
     FirstPasswordChangeSerializer,
     LoginSerializer,
@@ -80,7 +80,7 @@ class FirstPasswordChangeView(APIView):
 class AccountUsernameChangeView(APIView):
     """Allow an authenticated user to change their own username."""
 
-    authentication_classes = [TokenAuthentication]
+    authentication_classes = [ActiveRoleTokenAuthentication]
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
@@ -152,7 +152,7 @@ class AccountUsernameChangeView(APIView):
 class AccountPasswordChangeView(APIView):
     """Allow an authenticated user to change their own password."""
 
-    authentication_classes = [TokenAuthentication]
+    authentication_classes = [ActiveRoleTokenAuthentication]
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
@@ -214,7 +214,7 @@ class AccountPasswordChangeView(APIView):
 
 
 class CurrentUserView(APIView):
-    authentication_classes = [TokenAuthentication]
+    authentication_classes = [ActiveRoleTokenAuthentication]
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -265,7 +265,7 @@ class CurrentUserView(APIView):
         return Response(response_data)
 
 class PlatformAdminCheckView(APIView):
-    authentication_classes = [TokenAuthentication]
+    authentication_classes = [ActiveRoleTokenAuthentication]
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -277,7 +277,7 @@ class PlatformAdminCheckView(APIView):
 
 
 class AuditLogListView(APIView):
-    authentication_classes = [TokenAuthentication]
+    authentication_classes = [ActiveRoleTokenAuthentication]
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -327,7 +327,7 @@ class AuditLogListView(APIView):
 
 
 class StaffListCreateView(APIView):
-    authentication_classes = [TokenAuthentication]
+    authentication_classes = [ActiveRoleTokenAuthentication]
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -342,37 +342,8 @@ class StaffListCreateView(APIView):
                 branch__status=Branch.Status.ACTIVE,
                 status=BranchStaffAssignment.Status.ACTIVE,
                 user__role__in=[
-                    User.Role.BRANCH_MANAGER,
                     User.Role.TELLER,
                 ],
-            )
-
-        elif user.role == User.Role.BRANCH_MANAGER:
-            manager_assignment = (
-                BranchStaffAssignment.objects.select_related(
-                    "branch", "branch__shop"
-                ).filter(
-                    user=user,
-                    status=BranchStaffAssignment.Status.ACTIVE,
-                    branch__status=Branch.Status.ACTIVE,
-                    branch__shop__status=Shop.Status.ACTIVE,
-                ).first()
-            )
-
-            if manager_assignment is None:
-                return Response(
-                    {"detail": "You do not have an active branch assignment."},
-                    status=status.HTTP_403_FORBIDDEN,
-                )
-
-            assignments = BranchStaffAssignment.objects.select_related(
-                "user", "branch", "branch__shop"
-            ).filter(
-                branch=manager_assignment.branch,
-                status=BranchStaffAssignment.Status.ACTIVE,
-                branch__status=Branch.Status.ACTIVE,
-                branch__shop__status=Shop.Status.ACTIVE,
-                user__role=User.Role.TELLER,
             )
 
         else:
@@ -392,24 +363,15 @@ class StaffListCreateView(APIView):
                 "branch_id": str(assignment.branch_id),
                 "branch_name": assignment.branch.name,
                 "must_change_password": assignment.user.must_change_password,
+                "is_active": assignment.user.is_active,
             }
             for assignment in assignments
         ])
 
     def post(self, request):
-        if request.user.role not in [
-            User.Role.SHOP_OWNER,
-            User.Role.BRANCH_MANAGER,
-        ]:
+        if request.user.role != User.Role.SHOP_OWNER:
             return Response(
                 {"detail": "You are not permitted to create staff."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        if (request.user.role == User.Role.BRANCH_MANAGER
-                and request.data.get("role") != User.Role.TELLER):
-            return Response(
-                {"detail": "Branch managers can create teller accounts only."},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
@@ -471,16 +433,13 @@ class StaffListCreateView(APIView):
 
 
 class StaffPasswordResetView(APIView):
-    authentication_classes = [TokenAuthentication]
+    authentication_classes = [ActiveRoleTokenAuthentication]
     permission_classes = [IsAuthenticated]
 
     def post(self, request, user_id):
         actor = request.user
 
-        if actor.role not in [
-            User.Role.SHOP_OWNER,
-            User.Role.BRANCH_MANAGER,
-        ]:
+        if actor.role != User.Role.SHOP_OWNER:
             return Response(
                 {"detail": "You are not permitted to reset staff passwords."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -496,10 +455,7 @@ class StaffPasswordResetView(APIView):
             target = get_object_or_404(
                 User.objects.select_for_update(),
                 pk=user_id,
-                role__in=[
-                    User.Role.BRANCH_MANAGER,
-                    User.Role.TELLER,
-                ],
+                role=User.Role.TELLER,
                 is_active=True,
             )
 
@@ -512,36 +468,7 @@ class StaffPasswordResetView(APIView):
                 branch__shop__status=Shop.Status.ACTIVE,
             )
 
-            if actor.role == User.Role.SHOP_OWNER:
-                assignments = assignments.filter(
-                    branch__shop__owner=actor
-                )
-
-            elif actor.role == User.Role.BRANCH_MANAGER:
-                if target.role != User.Role.TELLER:
-                    return Response(
-                        {"detail": "Branch managers can reset teller passwords only."},
-                        status=status.HTTP_403_FORBIDDEN,
-                    )
-
-                manager_assignment = (
-                    BranchStaffAssignment.objects.filter(
-                        user=actor,
-                        status=BranchStaffAssignment.Status.ACTIVE,
-                        branch__status=Branch.Status.ACTIVE,
-                        branch__shop__status=Shop.Status.ACTIVE,
-                    ).first()
-                )
-
-                if manager_assignment is None:
-                    return Response(
-                        {"detail": "You do not have an active branch assignment."},
-                        status=status.HTTP_403_FORBIDDEN,
-                    )
-
-                assignments = assignments.filter(
-                    branch_id=manager_assignment.branch_id
-                )
+            assignments = assignments.filter(branch__shop__owner=actor)
 
             assignment = assignments.first()
 
@@ -586,12 +513,9 @@ class StaffPasswordResetView(APIView):
 
 
 class StaffStatusView(APIView):
-    """
-    Allow authorised users to deactivate or reactivate accounts
-    within their permitted area.
-    """
+    """Allow authorised managers to activate or deactivate staff accounts."""
 
-    authentication_classes = [TokenAuthentication]
+    authentication_classes = [ActiveRoleTokenAuthentication]
     permission_classes = [IsAuthenticated]
 
     def patch(self, request, user_id):
@@ -603,18 +527,12 @@ class StaffStatusView(APIView):
                 {"detail": "Provide is_active as true or false."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-
         if actor.pk == user_id:
             return Response(
                 {"detail": "You cannot change your own account status here."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-
-        if actor.role not in [
-            User.Role.PLATFORM_ADMIN,
-            User.Role.SHOP_OWNER,
-            User.Role.BRANCH_MANAGER,
-        ]:
+        if actor.role not in (User.Role.PLATFORM_ADMIN, User.Role.SHOP_OWNER):
             return Response(
                 {"detail": "You are not permitted to change account status."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -625,77 +543,35 @@ class StaffStatusView(APIView):
                 User.objects.select_for_update(),
                 pk=user_id,
             )
-
-            # Platform administrators may manage shop-owner accounts.
             if actor.role == User.Role.PLATFORM_ADMIN:
                 if target.role != User.Role.SHOP_OWNER:
                     return Response(
-                        {"detail": "Platform admins can manage shop-owner accounts here."},
+                        {
+                            "detail": (
+                                "Platform admins can manage shop-owner "
+                                "accounts here."
+                            )
+                        },
                         status=status.HTTP_403_FORBIDDEN,
                     )
-
-            # Shop owners may manage staff assigned to their own shops.
-            elif actor.role == User.Role.SHOP_OWNER:
-                if target.role not in [
-                    User.Role.BRANCH_MANAGER,
-                    User.Role.TELLER,
-                ]:
+            else:
+                if target.role != User.Role.TELLER:
                     return Response(
-                        {"detail": "You can manage branch managers and tellers only."},
+                        {"detail": "You can manage teller accounts only."},
                         status=status.HTTP_403_FORBIDDEN,
                     )
-
                 permitted = BranchStaffAssignment.objects.filter(
                     user=target,
                     status=BranchStaffAssignment.Status.ACTIVE,
                     branch__shop__owner=actor,
                 ).exists()
-
                 if not permitted:
                     return Response(
                         {"detail": "Staff account not found in your shop."},
                         status=status.HTTP_404_NOT_FOUND,
                     )
 
-            # Branch managers may manage tellers in their own active branch.
-            elif actor.role == User.Role.BRANCH_MANAGER:
-                if target.role != User.Role.TELLER:
-                    return Response(
-                        {"detail": "Branch managers can manage tellers only."},
-                        status=status.HTTP_403_FORBIDDEN,
-                    )
-
-                manager_assignment = (
-                    BranchStaffAssignment.objects.select_related(
-                        "branch", "branch__shop"
-                    ).filter(
-                        user=actor,
-                        status=BranchStaffAssignment.Status.ACTIVE,
-                        branch__status=Branch.Status.ACTIVE,
-                        branch__shop__status=Shop.Status.ACTIVE,
-                    ).first()
-                )
-
-                if manager_assignment is None:
-                    return Response(
-                        {"detail": "You do not have an active branch assignment."},
-                        status=status.HTTP_403_FORBIDDEN,
-                    )
-
-                permitted = BranchStaffAssignment.objects.filter(
-                    user=target,
-                    branch_id=manager_assignment.branch_id,
-                    status=BranchStaffAssignment.Status.ACTIVE,
-                ).exists()
-
-                if not permitted:
-                    return Response(
-                        {"detail": "Staff account not found in your branch."},
-                        status=status.HTTP_404_NOT_FOUND,
-                    )
-
             previous_is_active = target.is_active
-
             if previous_is_active == new_is_active:
                 return Response(
                     {
@@ -709,20 +585,12 @@ class StaffStatusView(APIView):
 
             target.is_active = new_is_active
             target.save(update_fields=["is_active"])
-
             if not new_is_active:
-                # Invalidate the account's existing login token.
                 Token.objects.filter(user=target).delete()
-
-            action = (
-                "user.reactivated"
-                if new_is_active
-                else "user.deactivated"
-            )
 
             AuditLog.objects.create(
                 actor=actor,
-                action=action,
+                action="user.reactivated" if new_is_active else "user.deactivated",
                 target_type="User",
                 target_id=str(target.pk),
                 details={
@@ -746,6 +614,106 @@ class StaffStatusView(APIView):
                     "role": target.role,
                     "is_active": target.is_active,
                 },
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class StaffBranchAssignmentView(APIView):
+    authentication_classes = [ActiveRoleTokenAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request, user_id):
+        if request.user.role != User.Role.SHOP_OWNER:
+            return Response(
+                {"detail": "Only shop owners can reassign tellers."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        try:
+            branch_id = serializers.UUIDField().run_validation(
+                request.data.get("branch_id")
+            )
+        except serializers.ValidationError as exc:
+            return Response(
+                {"branch_id": exc.detail},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            with transaction.atomic():
+                target = get_object_or_404(
+                    User.objects.select_for_update(),
+                    pk=user_id,
+                    role=User.Role.TELLER,
+                )
+                destination = get_object_or_404(
+                    Branch.objects.select_related("shop"),
+                    pk=branch_id,
+                    shop__owner=request.user,
+                    shop__status=Shop.Status.ACTIVE,
+                    status=Branch.Status.ACTIVE,
+                )
+                assignment = (
+                    BranchStaffAssignment.objects.select_for_update()
+                    .filter(
+                        user=target,
+                        status=BranchStaffAssignment.Status.ACTIVE,
+                    )
+                    .first()
+                )
+                if assignment is None:
+                    return Response(
+                        {"detail": "This teller has no active branch assignment."},
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                if assignment.branch_id == destination.id:
+                    return Response(
+                        {
+                            "message": (
+                                "The teller is already assigned to this branch."
+                            ),
+                            "branch_id": str(destination.id),
+                            "branch_name": destination.name,
+                        },
+                        status=status.HTTP_200_OK,
+                    )
+
+                source_id = assignment.branch_id
+                assignment.status = BranchStaffAssignment.Status.INACTIVE
+                assignment.save(update_fields=["status", "updated_at"])
+                BranchStaffAssignment.objects.create(
+                    user=target,
+                    branch=destination,
+                    status=BranchStaffAssignment.Status.ACTIVE,
+                )
+                AuditLog.objects.create(
+                    actor=request.user,
+                    action="staff.branch_reassigned",
+                    target_type="User",
+                    target_id=str(target.pk),
+                    details={
+                        "username": target.username,
+                        "role": target.role,
+                        "previous_branch_id": str(source_id),
+                        "new_branch_id": str(destination.id),
+                    },
+                )
+        except IntegrityError:
+            return Response(
+                {
+                    "detail": (
+                        "The teller's assignment changed. Refresh the staff "
+                        "list and try again."
+                    )
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        return Response(
+            {
+                "message": "Teller branch assignment updated.",
+                "branch_id": str(destination.id),
+                "branch_name": destination.name,
             },
             status=status.HTTP_200_OK,
         )

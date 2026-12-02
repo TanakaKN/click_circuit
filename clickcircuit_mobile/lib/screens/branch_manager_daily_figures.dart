@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../services/app_error_handler.dart';
+
 import '../services/creditors_api.dart';
 import '../services/daily_repayments_api.dart';
 import '../services/daily_summary_api.dart';
@@ -85,7 +87,7 @@ class _BranchManagerDailyFiguresState extends State<BranchManagerDailyFigures> {
 
       return _SummaryResult(data: data);
     } catch (error) {
-      return _SummaryResult(error: error.toString());
+      return _SummaryResult(error: ClickCircuitErrorHandler.message(error));
     }
   }
 
@@ -98,7 +100,7 @@ class _BranchManagerDailyFiguresState extends State<BranchManagerDailyFigures> {
 
       return _SummaryResult(data: data);
     } catch (error) {
-      return _SummaryResult(error: error.toString());
+      return _SummaryResult(error: ClickCircuitErrorHandler.message(error));
     }
   }
 
@@ -122,7 +124,7 @@ class _BranchManagerDailyFiguresState extends State<BranchManagerDailyFigures> {
 
       return _SummaryResult(data: {'net_balance': netBalance});
     } catch (error) {
-      return _SummaryResult(error: error.toString());
+      return _SummaryResult(error: ClickCircuitErrorHandler.message(error));
     }
   }
 

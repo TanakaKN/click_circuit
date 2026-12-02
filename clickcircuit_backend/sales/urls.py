@@ -5,9 +5,20 @@ from .views import CheckoutView, SalesHistoryView
 from .daily_summary import DailySalesSummaryView
 from .business_reports import BusinessSalesReportView
 from .cash_out import CashOutCategoryListCreateView, CashOutEntryCreateView
+from .daily_cash_accounts import DailyCashAccountsView, TellerCashAccountDetailView
 
 
 urlpatterns = [
+    path(
+        "daily-cash-accounts/",
+        DailyCashAccountsView.as_view(),
+        name="daily-cash-accounts",
+    ),
+    path(
+        "daily-cash-accounts/<uuid:teller_id>/",
+        TellerCashAccountDetailView.as_view(),
+        name="daily-cash-account-detail",
+    ),
     path(
         "checkout/",
         CheckoutView.as_view(),

@@ -3,6 +3,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../services/app_error_handler.dart';
+
 import '../services/offline_store.dart';
 import '../services/platform_admin_api.dart';
 import '../services/sales_records_api.dart';
@@ -174,7 +176,7 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
     } catch (error) {
       if (!mounted || sequence != _cashRefreshSequence) return;
       setState(() {
-        _liveCashError = error.toString();
+        _liveCashError = ClickCircuitErrorHandler.message(error);
         _liveCashLoading = false;
         _liveCash = null;
       });
@@ -232,7 +234,7 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
               .toList();
         }
       } catch (error) {
-        receiptsError = error.toString().replaceFirst('Exception: ', '');
+        receiptsError = ClickCircuitErrorHandler.message(error);
       }
       List<Map<String, dynamic>> adjustments = [];
       String? adjustmentsError;
@@ -251,7 +253,7 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
               .toList();
         }
       } catch (error) {
-        adjustmentsError = error.toString().replaceFirst('Exception: ', '');
+        adjustmentsError = ClickCircuitErrorHandler.message(error);
       }
       List<Map<String, dynamic>> reversals = [];
       String? reversalsError;
@@ -269,7 +271,7 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
               .toList();
         }
       } catch (error) {
-        reversalsError = error.toString().replaceFirst('Exception: ', '');
+        reversalsError = ClickCircuitErrorHandler.message(error);
       }
       await OfflineStore.saveSnapshot(_cacheKey, result);
       if (!mounted) return;
@@ -296,7 +298,7 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
       }
       if (!mounted) return;
       setState(() {
-        _error = error.toString().replaceFirst('Exception: ', '');
+        _error = ClickCircuitErrorHandler.message(error);
         _loading = false;
       });
     }
@@ -425,8 +427,9 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
   }
 
   Widget _stockNameSearch() {
-    if (_section != 6 && _section != 7 && _section != 8)
+    if (_section != 6 && _section != 7 && _section != 8) {
       return const SizedBox.shrink();
+    }
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: TextField(

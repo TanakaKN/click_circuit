@@ -200,6 +200,7 @@ class BranchStockSerializer(serializers.ModelSerializer):
 
 
 class StockReceiveSerializer(serializers.Serializer):
+    client_event_id = serializers.UUIDField(required=False)
     branch_id = serializers.UUIDField()
     product_id = serializers.UUIDField()
     quantity = serializers.DecimalField(
@@ -223,9 +224,9 @@ class StockReceiveSerializer(serializers.Serializer):
         request = self.context.get("request")
         user = request.user
 
-        if user.role not in ("shopowner", "branchmanager"):
+        if user.role != "shopowner":
             raise serializers.ValidationError(
-                "Only shop owners and branch managers can receive stock."
+                "Only the shop owner can receive stock."
             )
 
         assignment = None
@@ -313,6 +314,7 @@ class StockReceiveSerializer(serializers.Serializer):
 class StockAdjustSerializer(serializers.Serializer):
     """Validate a shop owner's target quantity for a branch."""
 
+    client_event_id = serializers.UUIDField(required=False)
     branch_id = serializers.UUIDField()
     product_id = serializers.UUIDField()
     quantity = serializers.DecimalField(

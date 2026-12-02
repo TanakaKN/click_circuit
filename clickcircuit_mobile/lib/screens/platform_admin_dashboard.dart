@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+
+import '../services/app_error_handler.dart';
 import 'package:flutter/services.dart';
 
 import '../services/platform_admin_api.dart';
@@ -127,7 +129,7 @@ class _PlatformAdminDashboardState extends State<PlatformAdminDashboard> {
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e.toString());
+      setState(() => _error = ClickCircuitErrorHandler.message(e));
     } finally {
       if (mounted) {
         setState(() => _loading = false);
@@ -192,7 +194,7 @@ class _PlatformAdminDashboardState extends State<PlatformAdminDashboard> {
       await _loadDashboard(clearMessages: false);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e.toString());
+      setState(() => _error = ClickCircuitErrorHandler.message(e));
     } finally {
       if (mounted) {
         setState(() => _registering = false);
@@ -267,7 +269,7 @@ class _PlatformAdminDashboardState extends State<PlatformAdminDashboard> {
       await _loadDashboard(clearMessages: false);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e.toString());
+      setState(() => _error = ClickCircuitErrorHandler.message(e));
     } finally {
       if (mounted) {
         setState(() => _resettingOwnerIds.remove(ownerId));
@@ -343,7 +345,7 @@ class _PlatformAdminDashboardState extends State<PlatformAdminDashboard> {
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e.toString());
+      setState(() => _error = ClickCircuitErrorHandler.message(e));
     } finally {
       if (mounted) {
         setState(() => _changingShopIds.remove(shopId));
@@ -396,7 +398,7 @@ class _PlatformAdminDashboardState extends State<PlatformAdminDashboard> {
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      setState(() => _error = ClickCircuitErrorHandler.message(e));
     } finally {
       if (mounted) {
         setState(() => _archivingShopIds.remove(shopId));
@@ -442,7 +444,7 @@ class _PlatformAdminDashboardState extends State<PlatformAdminDashboard> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = e.toString().replaceFirst('Exception: ', '');
+        _error = ClickCircuitErrorHandler.message(e);
         _success = null;
       });
     } finally {
@@ -522,7 +524,7 @@ class _PlatformAdminDashboardState extends State<PlatformAdminDashboard> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = e.toString().replaceFirst('Exception: ', '');
+        _error = ClickCircuitErrorHandler.message(e);
         _success = null;
       });
     } finally {

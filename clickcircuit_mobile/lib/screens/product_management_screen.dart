@@ -1,12 +1,18 @@
-
 import 'package:flutter/material.dart';
 
+import '../services/app_error_handler.dart';
 import '../services/platform_admin_api.dart';
+import '../services/transaction_sync_service.dart';
 
 class ProductManagementScreen extends StatefulWidget {
   final String initialToken;
+  final String username;
 
-  const ProductManagementScreen({super.key, required this.initialToken});
+  const ProductManagementScreen({
+    super.key,
+    required this.initialToken,
+    this.username = '',
+  });
 
   @override
   State<ProductManagementScreen> createState() =>
@@ -69,7 +75,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
       if (!mounted) return;
 
       setState(() {
-        _error = e.toString().replaceFirst('Exception: ', '');
+        _error = ClickCircuitErrorHandler.message(e);
         _loading = false;
       });
     }
@@ -91,8 +97,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
           .whereType<Map>()
           .map((item) => Map<String, dynamic>.from(item))
           .where(
-            (branch) =>
-                (branch['status']?.toString() ?? 'active') == 'active',
+            (branch) => (branch['status']?.toString() ?? 'active') == 'active',
           )
           .toList();
 
@@ -119,7 +124,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
       if (!mounted) return;
 
       setState(() {
-        _stockError = e.toString().replaceFirst('Exception: ', '');
+        _stockError = ClickCircuitErrorHandler.message(e);
       });
     }
   }
@@ -130,7 +135,9 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
           record['branch']?.toString() == branchId) {
         final rawQuantity = record['quantity']?.toString() ?? '0';
         final parsed = num.tryParse(rawQuantity);
-        if (parsed != null && parsed.isFinite && parsed == parsed.roundToDouble()) {
+        if (parsed != null &&
+            parsed.isFinite &&
+            parsed == parsed.roundToDouble()) {
           return parsed.toInt().toString();
         }
         return rawQuantity;
@@ -144,9 +151,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
     return amount.toStringAsFixed(2);
   }
 
-  Future<void> _showProductDialog({
-    Map<String, dynamic>? product,
-  }) async {
+  Future<void> _showProductDialog({Map<String, dynamic>? product}) async {
     if (_deactivating || _adjustingStock) return;
 
     if (_branches.isEmpty && _stockError != null) {
@@ -164,6 +169,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
       barrierDismissible: false,
       builder: (_) => _ProductFormDialog(
         token: _token,
+        username: widget.username,
         product: product,
         branches: _branches,
       ),
@@ -186,10 +192,12 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
         content: Text(
           stockError == null || stockError.isEmpty
               ? (product == null
-                  ? 'Product created successfully.'
-                  : 'Product updated successfully.')
-              : 'Product created, but initial stock was not recorded: '
-                  '$stockError',
+                    ? 'Product created successfully.'
+                    : 'Product updated successfully.')
+              : stockError.contains('pending sync')
+              ? stockError
+              : 'Product created, but initial stock could not be confirmed: '
+                    '$stockError',
         ),
         backgroundColor: stockError == null || stockError.isEmpty
             ? const Color(0xFF067647)
@@ -218,10 +226,20 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
 
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _adjustingStock = true);
+    final eventId = TransactionSyncService.newEventId();
+    final payload = {
+      'branch_id': branch['id'].toString(),
+      'product_id': product['id'].toString(),
+      'quantity': result['quantity']!,
+      'reference': result['reference'] ?? '',
+      'notes': result['notes'] ?? '',
+    };
+    var queuedOffline = false;
 
     try {
       await PlatformAdminApi.adjustStock(
         token: _token,
+        clientEventId: eventId,
         branchId: branch['id'].toString(),
         productId: product['id'].toString(),
         quantity: result['quantity']!,
@@ -232,22 +250,64 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
       await _loadBranchesAndStock();
 
       if (!mounted) return;
-
       messenger.showSnackBar(
         const SnackBar(
           content: Text('Branch stock quantity updated successfully.'),
           backgroundColor: Color(0xFF067647),
         ),
       );
-    } catch (e) {
+    } catch (error) {
       if (!mounted) return;
-
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(e.toString().replaceFirst('Exception: ', '')),
-          backgroundColor: const Color(0xFFB42318),
-        ),
-      );
+      if (ClickCircuitErrorHandler.isTransactionOutcomeUnknown(error) &&
+          widget.username.trim().isNotEmpty) {
+        try {
+          await TransactionSyncService.enqueue(
+            eventType: 'stock_adjust',
+            actorUsername: widget.username,
+            payload: payload,
+            eventId: eventId,
+          );
+          queuedOffline = true;
+          await _loadBranchesAndStock();
+        } catch (queueError, stackTrace) {
+          if (!mounted) return;
+          ClickCircuitErrorHandler.log(
+            'stock adjustment retry could not be queued',
+            queueError,
+            stackTrace: stackTrace,
+          );
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text(
+                '${ClickCircuitErrorHandler.transactionUnknownMessage}\n'
+                '${ClickCircuitErrorHandler.message(queueError)}',
+              ),
+              backgroundColor: const Color(0xFFB42318),
+            ),
+          );
+          return;
+        }
+        if (!mounted) return;
+        if (queuedOffline) {
+          messenger.showSnackBar(
+            const SnackBar(
+              content: Text('Stock adjustment saved offline and pending sync.'),
+              backgroundColor: Color(0xFFB54708),
+            ),
+          );
+        }
+      } else {
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              ClickCircuitErrorHandler.isTransactionOutcomeUnknown(error)
+                  ? ClickCircuitErrorHandler.transactionUnknownMessage
+                  : ClickCircuitErrorHandler.message(error),
+            ),
+            backgroundColor: const Color(0xFFB42318),
+          ),
+        );
+      }
     } finally {
       if (mounted) {
         setState(() => _adjustingStock = false);
@@ -255,9 +315,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
     }
   }
 
-  Future<void> _deactivateProduct(
-    Map<String, dynamic> product,
-  ) async {
+  Future<void> _deactivateProduct(Map<String, dynamic> product) async {
     if (_deactivating) return;
 
     final name = product['name']?.toString() ?? 'this product';
@@ -314,7 +372,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
 
       messenger.showSnackBar(
         SnackBar(
-          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          content: Text(ClickCircuitErrorHandler.message(e)),
           backgroundColor: const Color(0xFFB42318),
         ),
       );
@@ -427,10 +485,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
             if (_branches.isEmpty)
               const Text(
                 'Branch stock: no active branches found.',
-                style: TextStyle(
-                  color: Color(0xFF667085),
-                  fontSize: 12,
-                ),
+                style: TextStyle(color: Color(0xFF667085), fontSize: 12),
               )
             else
               Column(
@@ -447,8 +502,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
                   const SizedBox(height: 6),
                   ..._branches.map((branch) {
                     final branchId = branch['id']?.toString() ?? '';
-                    final branchName =
-                        branch['name']?.toString() ?? 'Branch';
+                    final branchName = branch['name']?.toString() ?? 'Branch';
                     final quantity = _quantityFor(
                       product['id']?.toString() ?? '',
                       branchId,
@@ -488,14 +542,11 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
                             onPressed: _adjustingStock || _deactivating
                                 ? null
                                 : () => _adjustBranchStock(
-                                      product: product,
-                                      branch: branch,
-                                      currentQuantity: quantity,
-                                    ),
-                            icon: const Icon(
-                              Icons.edit_outlined,
-                              size: 17,
-                            ),
+                                    product: product,
+                                    branch: branch,
+                                    currentQuantity: quantity,
+                                  ),
+                            icon: const Icon(Icons.edit_outlined, size: 17),
                           ),
                         ],
                       ),
@@ -552,10 +603,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
               const SizedBox(height: 12),
               const Text(
                 'Could not load products',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                ),
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),
               Text(_error!, textAlign: TextAlign.center),
@@ -657,10 +705,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
                   SizedBox(height: 12),
                   Text(
                     'No active products yet',
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
                   ),
                   SizedBox(height: 6),
                   Text(
@@ -729,9 +774,7 @@ class _StockAdjustmentDialogState extends State<_StockAdjustmentDialog> {
   @override
   void initState() {
     super.initState();
-    _quantityController = TextEditingController(
-      text: widget.currentQuantity,
-    );
+    _quantityController = TextEditingController(text: widget.currentQuantity);
     _referenceController = TextEditingController();
     _notesController = TextEditingController();
   }
@@ -759,10 +802,7 @@ class _StockAdjustmentDialogState extends State<_StockAdjustmentDialog> {
     final screenSize = MediaQuery.sizeOf(context);
 
     return AlertDialog(
-      insetPadding: const EdgeInsets.symmetric(
-        horizontal: 16,
-        vertical: 20,
-      ),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
       title: const Text('Adjust branch stock'),
       content: ConstrainedBox(
         constraints: BoxConstraints(
@@ -854,11 +894,13 @@ class _StockAdjustmentDialogState extends State<_StockAdjustmentDialog> {
 
 class _ProductFormDialog extends StatefulWidget {
   final String token;
+  final String username;
   final Map<String, dynamic>? product;
   final List<Map<String, dynamic>> branches;
 
   const _ProductFormDialog({
     required this.token,
+    required this.username,
     required this.product,
     required this.branches,
   });
@@ -936,15 +978,11 @@ class _ProductFormDialogState extends State<_ProductFormDialog> {
   Future<void> _saveProduct() async {
     if (_saving || !_formKey.currentState!.validate()) return;
 
-    final initialQuantity =
-        int.tryParse(_quantityController.text.trim()) ?? 0;
+    final initialQuantity = int.tryParse(_quantityController.text.trim()) ?? 0;
 
-    if (!_isEditing &&
-        initialQuantity > 0 &&
-        _selectedBranchId == null) {
+    if (!_isEditing && initialQuantity > 0 && _selectedBranchId == null) {
       setState(() {
-        _formError =
-            'Choose the branch that will receive the initial stock.';
+        _formError = 'Choose the branch that will receive the initial stock.';
       });
       return;
     }
@@ -995,37 +1033,62 @@ class _ProductFormDialogState extends State<_ProductFormDialog> {
           stockError =
               'The server created the product but did not return its ID.';
         } else {
+          final eventId = TransactionSyncService.newEventId();
+          final payload = {
+            'branch_id': _selectedBranchId!,
+            'product_id': productId,
+            'quantity': _quantityController.text.trim(),
+            'reference': 'Initial stock for ${_skuController.text.trim()}',
+            'notes': 'Initial quantity entered during product creation.',
+          };
           try {
             await PlatformAdminApi.receiveStock(
               token: widget.token,
+              clientEventId: eventId,
               branchId: _selectedBranchId!,
               productId: productId,
               quantity: _quantityController.text.trim(),
-              reference: 'Initial stock for ${_skuController.text.trim()}',
-              notes: 'Initial quantity entered during product creation.',
+              reference: payload['reference']!,
+              notes: payload['notes']!,
             );
           } catch (e) {
-            stockError = e.toString().replaceFirst('Exception: ', '');
+            if (ClickCircuitErrorHandler.isTransactionOutcomeUnknown(e) &&
+                widget.username.trim().isNotEmpty) {
+              try {
+                await TransactionSyncService.enqueue(
+                  eventType: 'stock_receive',
+                  actorUsername: widget.username,
+                  payload: payload,
+                  eventId: eventId,
+                );
+                stockError = 'Initial stock saved offline and pending sync.';
+              } catch (queueError, stackTrace) {
+                ClickCircuitErrorHandler.log(
+                  'initial stock retry could not be queued',
+                  queueError,
+                  stackTrace: stackTrace,
+                );
+                stockError =
+                    '${ClickCircuitErrorHandler.transactionUnknownMessage} '
+                    '${ClickCircuitErrorHandler.message(queueError)}';
+              }
+            } else {
+              stockError = ClickCircuitErrorHandler.message(e);
+            }
           }
         }
       }
 
       if (!mounted) return;
 
-      Navigator.of(context).pop({
-        'saved': true,
-        'stockError': ?stockError,
-      });
+      Navigator.of(context).pop({'saved': true, 'stockError': ?stockError});
     } catch (e) {
       if (!mounted) return;
 
-      final message = e.toString().replaceFirst('Exception: ', '');
+      final message = ClickCircuitErrorHandler.message(e);
 
       if (_productWasCreated) {
-        Navigator.of(context).pop({
-          'saved': true,
-          'stockError': message,
-        });
+        Navigator.of(context).pop({'saved': true, 'stockError': message});
         return;
       }
 
@@ -1042,10 +1105,7 @@ class _ProductFormDialogState extends State<_ProductFormDialog> {
     final screenSize = MediaQuery.sizeOf(context);
 
     return AlertDialog(
-      insetPadding: const EdgeInsets.symmetric(
-        horizontal: 16,
-        vertical: 20,
-      ),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
       title: Text(_isEditing ? 'Edit product' : 'Add product'),
       content: ConstrainedBox(
         constraints: BoxConstraints(
@@ -1053,9 +1113,7 @@ class _ProductFormDialogState extends State<_ProductFormDialog> {
           maxHeight: screenSize.height * 0.72,
         ),
         child: SizedBox(
-          width: screenSize.width < 520
-              ? screenSize.width - 64
-              : 460,
+          width: screenSize.width < 520 ? screenSize.width - 64 : 460,
           child: SingleChildScrollView(
             child: Form(
               key: _formKey,
@@ -1121,8 +1179,7 @@ class _ProductFormDialogState extends State<_ProductFormDialog> {
                       prefixText: r'$ ',
                       border: OutlineInputBorder(),
                     ),
-                    keyboardType:
-                        const TextInputType.numberWithOptions(
+                    keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),
                     validator: (value) {
@@ -1133,16 +1190,13 @@ class _ProductFormDialogState extends State<_ProductFormDialog> {
                         return 'Enter a selling price.';
                       }
 
-                      if (price == null ||
-                          !price.isFinite ||
-                          price < 0) {
+                      if (price == null || !price.isFinite || price < 0) {
                         return 'Enter a valid non-negative price.';
                       }
 
                       final parts = input.split('.');
                       if (parts.length > 2 ||
-                          (parts.length == 2 &&
-                              parts[1].length > 2)) {
+                          (parts.length == 2 && parts[1].length > 2)) {
                         return 'Use no more than 2 decimal places.';
                       }
 
@@ -1157,8 +1211,9 @@ class _ProductFormDialogState extends State<_ProductFormDialog> {
                       prefixText: r'$ ',
                       border: OutlineInputBorder(),
                     ),
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
                     validator: (value) {
                       final input = value?.trim() ?? '';
                       final price = double.tryParse(input);
@@ -1179,16 +1234,14 @@ class _ProductFormDialogState extends State<_ProductFormDialog> {
                     DropdownButtonFormField<String>(
                       initialValue: _selectedBranchId,
                       isExpanded: true,
-                      menuMaxHeight:
-                          MediaQuery.sizeOf(context).height * 0.40,
+                      menuMaxHeight: MediaQuery.sizeOf(context).height * 0.40,
                       decoration: const InputDecoration(
                         labelText: 'Branch for initial stock',
                         border: OutlineInputBorder(),
                       ),
                       items: widget.branches.map((branch) {
                         final id = branch['id']?.toString() ?? '';
-                        final name =
-                            branch['name']?.toString() ?? 'Branch';
+                        final name = branch['name']?.toString() ?? 'Branch';
                         final code = branch['code']?.toString() ?? '';
 
                         return DropdownMenuItem<String>(
@@ -1284,9 +1337,7 @@ class _ProductFormDialogState extends State<_ProductFormDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: _saving
-              ? null
-              : () => Navigator.of(context).pop(),
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
           child: const Text('Cancel'),
         ),
         FilledButton.icon(
