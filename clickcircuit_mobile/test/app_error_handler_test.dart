@@ -126,4 +126,33 @@ void main() {
       isFalse,
     );
   });
+
+  test(
+    'treats retryable server contention as queueable, not authorization',
+    () {
+      final busy = ClickCircuitErrorHandler.responseException(
+        http.Response('{"detail":"retry same request"}', 503),
+      );
+      final unauthorized = ClickCircuitErrorHandler.responseException(
+        http.Response('{"detail":"expired"}', 401),
+      );
+      final forbidden = ClickCircuitErrorHandler.responseException(
+        http.Response('{"detail":"forbidden"}', 403),
+      );
+
+      expect(ClickCircuitErrorHandler.isSafeToQueue(busy), isTrue);
+      expect(
+        ClickCircuitErrorHandler.isTransactionOutcomeUnknown(busy),
+        isTrue,
+      );
+      expect(
+        ClickCircuitErrorHandler.isTransactionOutcomeUnknown(unauthorized),
+        isFalse,
+      );
+      expect(
+        ClickCircuitErrorHandler.isTransactionOutcomeUnknown(forbidden),
+        isFalse,
+      );
+    },
+  );
 }

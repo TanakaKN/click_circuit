@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import AuditLog
+from accounts.sqlite_transactions import retry_sqlite_transaction
 from creditors.models import Creditor, CreditTransaction
 from inventory.models import BranchStock, Product, StockMovement
 from shops.models import Branch, BranchStaffAssignment, Shop
@@ -54,6 +55,7 @@ def _money(value):
 class CheckoutView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @retry_sqlite_transaction
     def post(self, request):
         serializer = CheckoutInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)

@@ -17,6 +17,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import AuditLog
+from accounts.sqlite_transactions import retry_sqlite_transaction
 from creditors.models import Creditor, CreditTransaction
 from inventory.models import BranchStock, StockMovement
 from shops.models import Shop
@@ -157,6 +158,7 @@ class SaleReverseInput(serializers.Serializer):
 class SaleReverseView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @retry_sqlite_transaction
     def post(self, request, sale_id):
         shop = active_owner_shop(request.user)
         if shop is None:

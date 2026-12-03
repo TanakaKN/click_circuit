@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import AuditLog
+from accounts.sqlite_transactions import retry_sqlite_transaction
 from shops.models import Branch, BranchStaffAssignment, Shop
 
 from .models import CashOutCategory, CashOutEntry
@@ -104,6 +105,7 @@ class CashOutCategoryListCreateView(APIView):
 class CashOutEntryCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @retry_sqlite_transaction
     def post(self, request):
         shop, assigned_branch = _shop_context(request.user)
         serializer = CashOutEntryInputSerializer(data=request.data)

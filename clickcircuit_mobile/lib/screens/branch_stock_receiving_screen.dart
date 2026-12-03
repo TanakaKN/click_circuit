@@ -34,6 +34,8 @@ class _BranchStockReceivingScreenState
   bool _saving = false;
   String? _error;
   String? _selectedId;
+  String? _pendingReceiveEventId;
+  Map<String, dynamic>? _pendingReceivePayload;
   List<Map<String, dynamic>> _products = [];
 
   @override
@@ -112,15 +114,19 @@ class _BranchStockReceivingScreenState
       ),
     );
     if (confirmed != true || !mounted) return;
-    final eventId = TransactionSyncService.newEventId();
-    final notes = 'Supplier: ${_supplier.text.trim()}';
-    final payload = {
-      'branch_id': widget.branchId,
-      'product_id': _selectedId!,
-      'quantity': _quantity.text.trim(),
-      'reference': _reference.text.trim(),
-      'notes': notes,
-    };
+    final eventId =
+        _pendingReceiveEventId ?? TransactionSyncService.newEventId();
+    final payload =
+        _pendingReceivePayload ??
+        <String, dynamic>{
+          'branch_id': widget.branchId,
+          'product_id': _selectedId!,
+          'quantity': _quantity.text.trim(),
+          'reference': _reference.text.trim(),
+          'notes': 'Supplier: ${_supplier.text.trim()}',
+        };
+    _pendingReceiveEventId = eventId;
+    _pendingReceivePayload = payload;
     setState(() {
       _saving = true;
       _error = null;
@@ -129,13 +135,15 @@ class _BranchStockReceivingScreenState
       await PlatformAdminApi.receiveStock(
         token: widget.token,
         clientEventId: eventId,
-        branchId: widget.branchId,
-        productId: _selectedId!,
-        quantity: _quantity.text.trim(),
-        reference: _reference.text.trim(),
-        notes: notes,
+        branchId: payload['branch_id'] as String,
+        productId: payload['product_id'] as String,
+        quantity: payload['quantity'] as String,
+        reference: payload['reference'] as String,
+        notes: payload['notes'] as String,
       );
       if (!mounted) return;
+      _pendingReceiveEventId = null;
+      _pendingReceivePayload = null;
       _quantity.clear();
       _reference.clear();
       setState(() => _selectedId = null);
@@ -162,6 +170,8 @@ class _BranchStockReceivingScreenState
             eventId: eventId,
           );
           if (!mounted) return;
+          _pendingReceiveEventId = null;
+          _pendingReceivePayload = null;
           _quantity.clear();
           _reference.clear();
           setState(() => _selectedId = null);
@@ -180,10 +190,14 @@ class _BranchStockReceivingScreenState
           setState(() {
             _error =
                 '${ClickCircuitErrorHandler.transactionUnknownMessage} '
+                'Request ID: $eventId. Retry this same request before '
+                'recording another receipt. '
                 '${ClickCircuitErrorHandler.message(queueError)}';
           });
         }
       } else if (mounted) {
+        _pendingReceiveEventId = null;
+        _pendingReceivePayload = null;
         setState(() => _error = ClickCircuitErrorHandler.message(e));
       }
     } finally {
@@ -220,6 +234,7 @@ class _BranchStockReceivingScreenState
                     const SizedBox(height: 20),
                     TextField(
                       controller: _search,
+                      enabled: !_saving && _pendingReceivePayload == null,
                       decoration: const InputDecoration(
                         labelText: 'Search products by name, SKU or barcode',
                         prefixIcon: Icon(Icons.search),
@@ -259,7 +274,7 @@ class _BranchStockReceivingScreenState
                               ),
                             )
                             .toList(),
-                        onChanged: _saving
+                        onChanged: _saving || _pendingReceivePayload != null
                             ? null
                             : (value) => setState(() => _selectedId = value),
                         validator: (value) =>
@@ -268,7 +283,7 @@ class _BranchStockReceivingScreenState
                     const SizedBox(height: 14),
                     TextFormField(
                       controller: _quantity,
-                      enabled: !_saving,
+                      enabled: !_saving && _pendingReceivePayload == null,
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
@@ -293,7 +308,7 @@ class _BranchStockReceivingScreenState
                     const SizedBox(height: 14),
                     TextFormField(
                       controller: _supplier,
-                      enabled: !_saving,
+                      enabled: !_saving && _pendingReceivePayload == null,
                       decoration: const InputDecoration(
                         labelText: 'Supplier name',
                         border: OutlineInputBorder(),
@@ -305,7 +320,7 @@ class _BranchStockReceivingScreenState
                     const SizedBox(height: 14),
                     TextFormField(
                       controller: _reference,
-                      enabled: !_saving,
+                      enabled: !_saving && _pendingReceivePayload == null,
                       maxLength: 150,
                       decoration: const InputDecoration(
                         labelText:

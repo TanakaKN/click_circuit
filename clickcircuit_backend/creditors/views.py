@@ -12,6 +12,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import AuditLog
+from accounts.sqlite_transactions import retry_sqlite_transaction
 from creditors.models import (
     Creditor,
     CreditTransaction,
@@ -121,6 +122,7 @@ class CreditorAccountListCreateView(APIView):
             ],
         })
 
+    @retry_sqlite_transaction
     def post(self, request):
         if request.user.role != "shopowner":
             raise PermissionDenied(
@@ -258,6 +260,7 @@ class CreditorAccountDetailView(APIView):
             ],
         })
 
+    @retry_sqlite_transaction
     def patch(self, request, creditor_id):
         if request.user.role != "shopowner":
             raise PermissionDenied(
@@ -340,6 +343,7 @@ class CreditorAccountDetailView(APIView):
         })
 
 
+    @retry_sqlite_transaction
     def delete(self, request, creditor_id):
         if request.user.role != "shopowner":
             raise PermissionDenied(
@@ -395,6 +399,7 @@ class CreditorAccountDetailView(APIView):
 class CreditSaleCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @retry_sqlite_transaction
     def post(self, request):
         shop, assigned_branch = get_user_shop_context(request.user)
 
@@ -477,6 +482,7 @@ class CreditorBalanceAdjustmentView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @retry_sqlite_transaction
     def post(self, request, creditor_id):
         if request.user.role != "shopowner":
             raise PermissionDenied(
@@ -570,6 +576,7 @@ class CreditorBalanceAdjustmentView(APIView):
 class CreditorPaymentCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @retry_sqlite_transaction
     def post(self, request):
         shop, assigned_branch = get_user_shop_context(request.user)
 

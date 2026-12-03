@@ -10,6 +10,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.models import AuditLog
+from accounts.sqlite_transactions import retry_sqlite_transaction
 from inventory.models import BranchStock, Product, StockMovement
 from inventory.serializers import (
     BranchStockSerializer,
@@ -325,6 +326,7 @@ class StockReceiveView(generics.GenericAPIView):
     permission_classes = [IsAuthenticated]
     serializer_class = StockReceiveSerializer
 
+    @retry_sqlite_transaction
     def post(self, request):
         user = request.user
 
@@ -416,6 +418,7 @@ class StockAdjustView(generics.GenericAPIView):
     permission_classes = [IsAuthenticated]
     serializer_class = StockAdjustSerializer
 
+    @retry_sqlite_transaction
     def post(self, request):
         if request.user.role != "shopowner":
             raise PermissionDenied(

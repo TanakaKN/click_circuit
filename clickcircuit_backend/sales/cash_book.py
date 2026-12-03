@@ -17,6 +17,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import AuditLog
+from accounts.sqlite_transactions import retry_sqlite_transaction
 from creditors.models import CreditorPayment
 from shops.models import Branch, BranchStaffAssignment, Shop
 
@@ -243,6 +244,7 @@ class CashBookView(APIView):
         )
         return Response(result)
 
+    @retry_sqlite_transaction
     def post(self, request):
         if str(getattr(request.user, "role", "")).lower() != "shopowner":
             raise PermissionDenied("Only the shop owner can record cash counts or adjustments.")

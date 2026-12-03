@@ -16,6 +16,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import AuditLog
+from accounts.sqlite_transactions import retry_sqlite_transaction
 from creditors.models import Creditor, CreditTransaction
 from shops.models import Branch, Shop
 
@@ -256,6 +257,7 @@ class StockTransferListCreateView(APIView):
             "results": [serialize_transfer(transfer) for transfer in transfers],
         })
 
+    @retry_sqlite_transaction
     def post(self, request):
         shop = _owner_shop(request.user)
         serializer = StockTransferInputSerializer(data=request.data)

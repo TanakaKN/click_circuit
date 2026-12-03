@@ -1,0 +1,564 @@
+import uuid
+from datetime import timedelta
+from decimal import Decimal
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.db import OperationalError
+from django.test import TestCase
+from django.utils import timezone
+from rest_framework.authtoken.models import Token
+from rest_framework.test import APIClient
+
+from accounts.models import AuditLog
+from accounts.sqlite_transactions import RetryableDatabaseBusy
+
+from creditors.models import Creditor, CreditorPayment, CreditTransaction
+from inventory.models import BranchStock, Product, StockMovement
+from sales.cash_book_models import CashAdjustment, CashCount
+from sales.models import CashOutCategory, CashOutEntry, Sale
+from shops.models import Branch, BranchStaffAssignment, Shop
+
+
+User = get_user_model()
+
+
+class LegacyClientCompatibilityTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.owner = User.objects.create_user(
+            username="legacy_compat_owner",
+            password="Legacy-password-123!",
+            role="shopowner",
+        )
+        cls.shop = Shop.objects.create(
+            code="legacy-compat",
+            name="Legacy Compatibility Shop",
+            owner=cls.owner,
+        )
+        cls.branch = Branch.objects.create(
+            shop=cls.shop,
+            code="main",
+            name="Main Branch",
+        )
+        cls.other_branch = Branch.objects.create(
+            shop=cls.shop,
+            code="other",
+            name="Other Branch",
+        )
+        cls.product = Product.objects.create(
+            shop=cls.shop,
+            sku="LEGACY-001",
+            name="Legacy Product",
+            cost_price=Decimal("3.00"),
+            standard_price=Decimal("10.00"),
+        )
+        cls.stock = BranchStock.objects.create(
+            branch=cls.branch,
+            product=cls.product,
+            quantity=Decimal("20.000"),
+        )
+        cls.other_stock = BranchStock.objects.create(
+            branch=cls.other_branch,
+            product=cls.product,
+            quantity=Decimal("40.000"),
+        )
+        cls.creditor = Creditor.objects.create(
+            shop=cls.shop,
+            name="Legacy Creditor",
+            credit_limit=Decimal("500.00"),
+            created_by=cls.owner,
+        )
+        cls.expense_category = CashOutCategory.objects.create(
+            shop=cls.shop,
+            kind=CashOutCategory.Kind.EXPENSE,
+            name="Utilities",
+        )
+        cls.teller = User.objects.create_user(
+            username="legacy_compat_teller",
+            password="Legacy-password-123!",
+            role="teller",
+        )
+        BranchStaffAssignment.objects.create(
+            user=cls.teller,
+            branch=cls.branch,
+        )
+        cls.manager = User.objects.create_user(
+            username="legacy_compat_manager",
+            password="Legacy-password-123!",
+            role="branchmanager",
+        )
+
+    def setUp(self):
+        self.client = APIClient()
+        self.client.force_authenticate(self.owner)
+
+    def _legacy_sale_payload(self, payment_method="cash"):
+        payload = {
+            "client_event_id": str(uuid.uuid4()),
+            "client_created_at": timezone.now().isoformat(),
+            "branch_id": str(self.branch.pk),
+            "payment_method": payment_method,
+            "items": [
+                {"product_id": str(self.product.pk), "quantity": "2.000"}
+            ],
+            "amount_paid": "25.00" if payment_method == "cash" else "0.00",
+            "notes": "Legacy POS request",
+        }
+        if payment_method == "credit":
+            payload["creditor_id"] = str(self.creditor.pk)
+        return payload
+
+    def test_legacy_pos_cash_and_credit_payloads_keep_response_contract(self):
+        cash = self.client.post(
+            "/api/sales/checkout/",
+            self._legacy_sale_payload(),
+            format="json",
+        )
+        self.assertEqual(cash.status_code, 201, cash.data)
+        self.assertTrue({"message", "sale", "creditor_outstanding_balance"} <= set(cash.data))
+        self.assertTrue({
+            "id", "receipt_number", "branch_id", "payment_method", "total",
+            "amount_paid", "change_given", "items",
+        } <= set(cash.data["sale"]))
+        self.assertEqual(cash.data["sale"]["payment_method"], "cash")
+
+        credit = self.client.post(
+            "/api/sales/checkout/",
+            self._legacy_sale_payload("credit"),
+            format="json",
+        )
+        self.assertEqual(credit.status_code, 201, credit.data)
+        self.assertEqual(credit.data["sale"]["payment_method"], "credit")
+        self.assertEqual(credit.data["sale"]["amount_paid"], "0.00")
+        self.assertEqual(credit.data["creditor_outstanding_balance"], "20.00")
+        self.assertEqual(Sale.objects.count(), 2)
+
+    def test_legacy_checkout_helper_payload_without_event_id_is_still_accepted(self):
+        payload = self._legacy_sale_payload()
+        payload.pop("client_event_id")
+        payload.pop("client_created_at")
+
+        first = self.client.post(
+            "/api/sales/checkout/", payload, format="json"
+        )
+        replay = self.client.post(
+            "/api/sales/checkout/", payload, format="json"
+        )
+
+        self.assertEqual(first.status_code, 201, first.data)
+        self.assertEqual(replay.status_code, 201, replay.data)
+        self.assertIsNone(
+            Sale.objects.get(pk=first.data["sale"]["id"]).client_event_id
+        )
+        self.assertEqual(Sale.objects.count(), 2)
+
+    def test_legacy_credit_payment_payload_replays_once(self):
+        CreditTransaction.objects.create(
+            creditor=self.creditor,
+            branch=self.branch,
+            transaction_type=CreditTransaction.TransactionType.CREDIT_SALE,
+            amount=Decimal("50.00"),
+            reference="Legacy invoice",
+            recorded_by=self.owner,
+        )
+        payload = {
+            "client_event_id": str(uuid.uuid4()),
+            "client_created_at": (timezone.now() - timedelta(minutes=2)).isoformat(),
+            "creditor_id": str(self.creditor.pk),
+            "branch_id": str(self.branch.pk),
+            "amount": "10.00",
+            "payment_method": "cash",
+            "receipt_reference": "legacy receipt",
+            "notes": "Legacy repayment",
+        }
+
+        first = self.client.post(
+            "/api/creditors/payments/", payload, format="json"
+        )
+        replay = self.client.post(
+            "/api/creditors/payments/", payload, format="json"
+        )
+
+        self.assertEqual(first.status_code, 201, first.data)
+        self.assertEqual(replay.status_code, 200, replay.data)
+        self.assertEqual(first.data["payment_id"], replay.data["payment_id"])
+        self.assertEqual(CreditorPayment.objects.count(), 1)
+        self.assertEqual(self.creditor.outstanding_balance, Decimal("40.00"))
+
+    def test_legacy_cashout_and_credit_payment_accept_requests_without_event_ids(self):
+        payment = self.client.post(
+            "/api/creditors/payments/",
+            {
+                "creditor_id": str(self.creditor.pk),
+                "branch_id": str(self.branch.pk),
+                "amount": "2.00",
+                "payment_method": "cash",
+                "receipt_reference": "Legacy payment without ID",
+            },
+            format="json",
+        )
+        self.assertEqual(payment.status_code, 201, payment.data)
+        self.assertIsNone(CreditorPayment.objects.get(pk=payment.data["payment_id"]).client_event_id)
+
+        cashout = self.client.post(
+            "/api/sales/cash-outs/",
+            {
+                "branch_id": str(self.branch.pk),
+                "category_id": str(self.expense_category.pk),
+                "amount": "3.00",
+                "notes": "Legacy expense without ID",
+            },
+            format="json",
+        )
+        self.assertEqual(cashout.status_code, 201, cashout.data)
+        self.assertIsNone(CashOutEntry.objects.get(pk=cashout.data["entry_id"]).client_event_id)
+
+    def test_legacy_stock_receive_and_adjust_payloads_are_accepted_but_not_idempotent(self):
+        receive_payload = {
+            "branch_id": str(self.branch.pk),
+            "product_id": str(self.product.pk),
+            "quantity": "2.000",
+            "reference": "Invoice 100",
+            "notes": "Supplier: Legacy Supplier",
+        }
+        first_receive = self.client.post(
+            "/api/inventory/stock/receive/",
+            receive_payload,
+            format="json",
+        )
+        repeated_receive = self.client.post(
+            "/api/inventory/stock/receive/",
+            receive_payload,
+            format="json",
+        )
+        self.assertEqual(first_receive.status_code, 201, first_receive.data)
+        self.assertEqual(repeated_receive.status_code, 201, repeated_receive.data)
+        self.assertEqual(
+            BranchStock.objects.get(pk=self.stock.pk).quantity,
+            Decimal("24.000"),
+        )
+        self.assertEqual(
+            StockMovement.objects.filter(
+                branch_stock=self.stock,
+                movement_type=StockMovement.MovementType.RECEIVED,
+            ).count(),
+            2,
+        )
+
+        adjustment_payload = {
+            "branch_id": str(self.branch.pk),
+            "product_id": str(self.product.pk),
+            "quantity": "7.000",
+            "reference": "Physical count",
+            "notes": "Legacy adjustment",
+        }
+        first_adjustment = self.client.post(
+            "/api/inventory/stock/adjust/",
+            adjustment_payload,
+            format="json",
+        )
+        repeated_adjustment = self.client.post(
+            "/api/inventory/stock/adjust/",
+            adjustment_payload,
+            format="json",
+        )
+        self.assertEqual(first_adjustment.status_code, 201, first_adjustment.data)
+        self.assertEqual(repeated_adjustment.status_code, 201, repeated_adjustment.data)
+        self.assertEqual(
+            BranchStock.objects.get(pk=self.stock.pk).quantity,
+            Decimal("7.000"),
+        )
+        self.assertEqual(
+            StockMovement.objects.filter(
+                branch_stock=self.stock,
+                movement_type=StockMovement.MovementType.ADJUSTMENT,
+            ).count(),
+            2,
+        )
+
+    def test_legacy_cashbook_and_cashout_event_ids_are_idempotent(self):
+        count_payload = {
+            "action": "count",
+            "branch_id": str(self.branch.pk),
+            "amount": "100.00",
+            "notes": "Legacy count",
+            "client_event_id": str(uuid.uuid4()),
+        }
+        count = self.client.post(
+            "/api/sales/cash-book/", count_payload, format="json"
+        )
+        repeated_count = self.client.post(
+            "/api/sales/cash-book/", count_payload, format="json"
+        )
+        self.assertEqual(count.status_code, 201, count.data)
+        self.assertEqual(repeated_count.status_code, 200, repeated_count.data)
+        self.assertIn("cash_book", count.data)
+        self.assertEqual(CashCount.objects.count(), 1)
+
+        adjustment_payload = {
+            "action": "adjust",
+            "branch_id": str(self.branch.pk),
+            "amount": "5.00",
+            "direction": "cash_out",
+            "reason": "Legacy cash correction",
+            "client_event_id": str(uuid.uuid4()),
+        }
+        adjustment = self.client.post(
+            "/api/sales/cash-book/", adjustment_payload, format="json"
+        )
+        repeated_adjustment = self.client.post(
+            "/api/sales/cash-book/", adjustment_payload, format="json"
+        )
+        self.assertEqual(adjustment.status_code, 201, adjustment.data)
+        self.assertEqual(repeated_adjustment.status_code, 200, repeated_adjustment.data)
+        self.assertEqual(CashAdjustment.objects.count(), 1)
+
+        cashout_payload = {
+            "client_event_id": str(uuid.uuid4()),
+            "client_created_at": timezone.now().isoformat(),
+            "branch_id": str(self.branch.pk),
+            "category_id": str(self.expense_category.pk),
+            "amount": "3.00",
+            "notes": "Legacy expense",
+        }
+        cashout = self.client.post(
+            "/api/sales/cash-outs/", cashout_payload, format="json"
+        )
+        repeated_cashout = self.client.post(
+            "/api/sales/cash-outs/", cashout_payload, format="json"
+        )
+        self.assertEqual(cashout.status_code, 201, cashout.data)
+        self.assertEqual(repeated_cashout.status_code, 200, repeated_cashout.data)
+        self.assertEqual(cashout.data["entry_id"], repeated_cashout.data["entry_id"])
+        self.assertEqual(CashOutEntry.objects.count(), 1)
+
+    def test_cashout_and_audit_log_failure_roll_back_together(self):
+        payload = {
+            "client_event_id": str(uuid.uuid4()),
+            "client_created_at": timezone.now().isoformat(),
+            "branch_id": str(self.branch.pk),
+            "category_id": str(self.expense_category.pk),
+            "amount": "3.00",
+            "notes": "Rollback audit case",
+        }
+        self.client.raise_request_exception = False
+
+        with patch(
+            "sales.cash_out.AuditLog.objects.create",
+            side_effect=RuntimeError("simulated audit write failure"),
+        ):
+            response = self.client.post(
+                "/api/sales/cash-outs/", payload, format="json"
+            )
+
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(CashOutEntry.objects.count(), 0)
+        self.assertEqual(
+            AuditLog.objects.filter(action="cash_out.expense.recorded").count(),
+            0,
+        )
+
+    def test_cashout_lock_retries_exhaust_with_sanitized_retryable_response(self):
+        payload = {
+            "client_event_id": str(uuid.uuid4()),
+            "client_created_at": timezone.now().isoformat(),
+            "branch_id": str(self.branch.pk),
+            "category_id": str(self.expense_category.pk),
+            "amount": "3.00",
+            "notes": "Lock exhaustion case",
+        }
+        self.client.raise_request_exception = False
+
+        with (
+            patch(
+                "sales.cash_out.CashOutEntry.objects.create",
+                side_effect=OperationalError("database is locked"),
+            ) as create_entry,
+            patch("accounts.sqlite_transactions.time.sleep"),
+        ):
+            response = self.client.post(
+                "/api/sales/cash-outs/", payload, format="json"
+            )
+
+        self.assertEqual(create_entry.call_count, 3)
+        self.assertEqual(response.status_code, RetryableDatabaseBusy.status_code)
+        self.assertEqual(
+            response.data,
+            {
+                "detail": (
+                    "The service is temporarily busy processing this request. "
+                    "Retry the same request."
+                )
+            },
+        )
+        self.assertEqual(CashOutEntry.objects.count(), 0)
+
+    def test_legacy_sales_summary_and_report_response_keys_remain_available(self):
+        created = self.client.post(
+            "/api/sales/checkout/",
+            self._legacy_sale_payload(),
+            format="json",
+        )
+        self.assertEqual(created.status_code, 201, created.data)
+
+        history = self.client.get("/api/sales/history/")
+        self.assertEqual(history.status_code, 200, history.data)
+        self.assertTrue({"sales", "today"} <= set(history.data))
+        self.assertTrue({"date", "total_sales", "transaction_count"} <= set(history.data["today"]))
+
+        day = timezone.localdate().isoformat()
+        summary = self.client.get("/api/sales/daily-summary/")
+        self.assertEqual(summary.status_code, 200, summary.data)
+        self.assertTrue({
+            "date", "total_sales", "transaction_count", "expense_total",
+            "drawing_total", "cash_sales_total",
+        } <= set(summary.data))
+
+        report = self.client.get(
+            "/api/sales/business-report/",
+            {"start_date": day, "end_date": day},
+        )
+        self.assertEqual(report.status_code, 200, report.data)
+        self.assertTrue({"summary", "branches", "tellers", "products", "sales_trend"} <= set(report.data))
+        self.assertTrue({
+            "total_sales", "transaction_count", "expense_total", "drawing_total",
+            "cash_sales_total", "creditor_repayments",
+        } <= set(report.data["summary"]))
+
+        records = self.client.get(
+            "/api/sales/records/",
+            {"start_date": day, "end_date": day},
+        )
+        self.assertEqual(records.status_code, 200, records.data)
+        self.assertTrue({"count", "results"} <= set(records.data))
+
+    def test_legacy_auth_payloads_and_teller_stock_scope(self):
+        password_user = User.objects.create_user(
+            username="legacy_first_login",
+            password="Temporary-password-123!",
+            role="shopowner",
+            must_change_password=True,
+        )
+        existing_token = Token.objects.create(user=password_user)
+        login = self.client.post(
+            "/api/auth/login/",
+            {
+                "username": "legacy_first_login",
+                "password": "Temporary-password-123!",
+            },
+            format="json",
+        )
+        self.assertEqual(login.status_code, 200, login.data)
+        self.assertEqual(login.data["token"], existing_token.key)
+        self.assertTrue({"token", "user", "message"} <= set(login.data))
+        self.assertTrue({
+            "id", "username", "first_name", "last_name", "role",
+            "must_change_password",
+        } <= set(login.data["user"]))
+
+        existing_token_client = APIClient()
+        existing_token_client.credentials(
+            HTTP_AUTHORIZATION=f"Token {existing_token.key}"
+        )
+        existing_token_user = existing_token_client.get("/api/auth/me/")
+        self.assertEqual(existing_token_user.status_code, 200, existing_token_user.data)
+        self.assertEqual(existing_token_user.data["username"], password_user.username)
+
+        password_change = self.client.post(
+            "/api/auth/first-password-change/",
+            {
+                "username": "legacy_first_login",
+                "current_password": "Temporary-password-123!",
+                "new_password": "New-legacy-password-456!",
+                "confirm_password": "New-legacy-password-456!",
+            },
+            format="json",
+        )
+        self.assertEqual(password_change.status_code, 200, password_change.data)
+        password_user.refresh_from_db()
+        self.assertFalse(password_user.must_change_password)
+        self.assertFalse(Token.objects.filter(user=password_user).exists())
+        relogin = self.client.post(
+            "/api/auth/login/",
+            {
+                "username": "legacy_first_login",
+                "password": "New-legacy-password-456!",
+            },
+            format="json",
+        )
+        self.assertEqual(relogin.status_code, 200, relogin.data)
+
+        token_client = APIClient()
+        token_client.credentials(
+            HTTP_AUTHORIZATION=f"Token {existing_token.key}"
+        )
+        token_user = token_client.get("/api/auth/me/")
+        self.assertEqual(token_user.status_code, 401)
+
+        invalid_login = self.client.post(
+            "/api/auth/login/",
+            {"username": "legacy_first_login", "password": "wrong"},
+            format="json",
+        )
+        self.assertEqual(invalid_login.status_code, 400)
+        self.assertIn("Invalid username or password.", str(invalid_login.data))
+
+        manager_login = self.client.post(
+            "/api/auth/login/",
+            {
+                "username": self.manager.username,
+                "password": "Legacy-password-123!",
+            },
+            format="json",
+        )
+        self.assertEqual(manager_login.status_code, 400)
+        self.assertIn("Branch Manager access has been retired", str(manager_login.data))
+
+        manager_token = Token.objects.create(user=self.manager)
+        manager_client = APIClient()
+        manager_client.credentials(
+            HTTP_AUTHORIZATION=f"Token {manager_token.key}"
+        )
+        retired_manager_request = manager_client.get("/api/auth/me/")
+        self.assertEqual(retired_manager_request.status_code, 401)
+
+        owner_stock = self.client.get("/api/inventory/stock/")
+        self.assertEqual(owner_stock.status_code, 200, owner_stock.data)
+        self.assertEqual(len(owner_stock.data), 2)
+
+        owner_client = APIClient()
+        owner_client.force_authenticate(self.owner)
+        sync_settings = owner_client.patch(
+            "/api/shops/owners/sync-settings/",
+            {"sync_interval": "manual"},
+            format="json",
+        )
+        self.assertEqual(sync_settings.status_code, 200, sync_settings.data)
+        self.assertEqual(sync_settings.data["sync_interval"], "manual")
+
+        self.client.force_authenticate(self.teller)
+        teller_stock = self.client.get("/api/inventory/stock/")
+        self.assertEqual(teller_stock.status_code, 200, teller_stock.data)
+        returned_branch_ids = {
+            str(row["branch"]) for row in teller_stock.data
+        }
+        self.assertEqual(returned_branch_ids, {str(self.branch.pk)})
+        other_branch_query = self.client.get(
+            "/api/inventory/stock/",
+            {"branch_id": str(self.other_branch.pk)},
+        )
+        self.assertEqual(other_branch_query.status_code, 200, other_branch_query.data)
+        self.assertEqual(
+            {
+                str(row["branch"])
+                for row in other_branch_query.data
+            },
+            {str(self.branch.pk)},
+        )
+        teller_sync_settings = self.client.patch(
+            "/api/shops/owners/sync-settings/",
+            {"sync_interval": "manual"},
+            format="json",
+        )
+        self.assertEqual(teller_sync_settings.status_code, 403)

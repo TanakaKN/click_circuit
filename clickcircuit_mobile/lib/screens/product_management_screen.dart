@@ -28,6 +28,8 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
   bool _loading = true;
   bool _deactivating = false;
   bool _adjustingStock = false;
+  String? _pendingStockAdjustmentEventId;
+  Map<String, dynamic>? _pendingStockAdjustmentPayload;
 
   String? _error;
   String? _stockError;
@@ -213,43 +215,72 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
   }) async {
     if (_adjustingStock || _deactivating) return;
 
-    final result = await showDialog<Map<String, String>>(
-      context: context,
-      builder: (_) => _StockAdjustmentDialog(
-        productName: product['name']?.toString() ?? 'Product',
-        branchName: branch['name']?.toString() ?? 'Branch',
-        currentQuantity: currentQuantity,
-      ),
-    );
+    final pendingPayload = _pendingStockAdjustmentPayload;
+    final branchId = branch['id'].toString();
+    final productId = product['id'].toString();
+    if (pendingPayload != null &&
+        (pendingPayload['branch_id'] != branchId ||
+            pendingPayload['product_id'] != productId)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Retry the unconfirmed stock adjustment for its original branch and product first.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    final Map<String, String>? result = pendingPayload == null
+        ? await showDialog<Map<String, String>>(
+            context: context,
+            builder: (_) => _StockAdjustmentDialog(
+              productName: product['name']?.toString() ?? 'Product',
+              branchName: branch['name']?.toString() ?? 'Branch',
+              currentQuantity: currentQuantity,
+            ),
+          )
+        : {
+            'quantity': pendingPayload['quantity'] as String,
+            'reference': pendingPayload['reference'] as String,
+            'notes': pendingPayload['notes'] as String,
+          };
 
     if (result == null || !mounted) return;
 
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _adjustingStock = true);
-    final eventId = TransactionSyncService.newEventId();
-    final payload = {
-      'branch_id': branch['id'].toString(),
-      'product_id': product['id'].toString(),
-      'quantity': result['quantity']!,
-      'reference': result['reference'] ?? '',
-      'notes': result['notes'] ?? '',
-    };
+    final eventId =
+        _pendingStockAdjustmentEventId ?? TransactionSyncService.newEventId();
+    final payload =
+        _pendingStockAdjustmentPayload ??
+        <String, dynamic>{
+          'branch_id': branchId,
+          'product_id': productId,
+          'quantity': result['quantity']!,
+          'reference': result['reference'] ?? '',
+          'notes': result['notes'] ?? '',
+        };
+    _pendingStockAdjustmentEventId = eventId;
+    _pendingStockAdjustmentPayload = payload;
     var queuedOffline = false;
 
     try {
       await PlatformAdminApi.adjustStock(
         token: _token,
         clientEventId: eventId,
-        branchId: branch['id'].toString(),
-        productId: product['id'].toString(),
-        quantity: result['quantity']!,
-        reference: result['reference'] ?? '',
-        notes: result['notes'] ?? '',
+        branchId: payload['branch_id'] as String,
+        productId: payload['product_id'] as String,
+        quantity: payload['quantity'] as String,
+        reference: payload['reference'] as String,
+        notes: payload['notes'] as String,
       );
 
       await _loadBranchesAndStock();
 
       if (!mounted) return;
+      _pendingStockAdjustmentEventId = null;
+      _pendingStockAdjustmentPayload = null;
       messenger.showSnackBar(
         const SnackBar(
           content: Text('Branch stock quantity updated successfully.'),
@@ -268,6 +299,8 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
             eventId: eventId,
           );
           queuedOffline = true;
+          _pendingStockAdjustmentEventId = null;
+          _pendingStockAdjustmentPayload = null;
           await _loadBranchesAndStock();
         } catch (queueError, stackTrace) {
           if (!mounted) return;
@@ -280,6 +313,8 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
             SnackBar(
               content: Text(
                 '${ClickCircuitErrorHandler.transactionUnknownMessage}\n'
+                'Request ID: $eventId. Retry this same adjustment before '
+                'recording another one.\n'
                 '${ClickCircuitErrorHandler.message(queueError)}',
               ),
               backgroundColor: const Color(0xFFB42318),
@@ -297,6 +332,10 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
           );
         }
       } else {
+        if (!ClickCircuitErrorHandler.isTransactionOutcomeUnknown(error)) {
+          _pendingStockAdjustmentEventId = null;
+          _pendingStockAdjustmentPayload = null;
+        }
         messenger.showSnackBar(
           SnackBar(
             content: Text(
