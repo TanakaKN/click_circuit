@@ -222,6 +222,8 @@ class _BranchManagerDailyFiguresState extends State<BranchManagerDailyFigures> {
     final creditorBalance = _creditorBalance ?? 0;
     final expenseTotal = DailySummaryApi.formatMoney(_sales?['expense_total']);
     final drawingTotal = DailySummaryApi.formatMoney(_sales?['drawing_total']);
+    final netProfit = _sales?['net_profit'];
+    final parsedNetProfit = double.tryParse(netProfit?.toString() ?? '');
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -321,7 +323,11 @@ class _BranchManagerDailyFiguresState extends State<BranchManagerDailyFigures> {
         _summaryCard(
           title: "Today's Net Profit",
           icon: Icons.trending_up,
-          amount: _sales?['net_profit']?.toString() ?? 'Incomplete',
+          amount: netProfit == null
+              ? 'Incomplete'
+              : parsedNetProfit == null || !parsedNetProfit.isFinite
+              ? 'Unavailable'
+              : DailySummaryApi.formatMoney(parsedNetProfit),
           subtitle: _sales?['profit_data_complete'] == true
               ? 'Sales less recorded cost and expenses'
               : 'Requires complete product cost data',

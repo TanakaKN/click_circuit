@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../services/app_error_handler.dart';
 
 import '../services/daily_cash_accounts_api.dart';
+import '../utils/clickcircuit_formatters.dart';
 
 class DailyCashAccountsScreen extends StatefulWidget {
   final String token;
@@ -94,8 +95,7 @@ class _DailyCashAccountsScreenState extends State<DailyCashAccountsScreen> {
     }
   }
 
-  String _money(dynamic value) =>
-      'USD ${(double.tryParse(value?.toString() ?? '') ?? 0).toStringAsFixed(2)}';
+  String _money(dynamic value) => ClickCircuitFormatters.money(value);
 
   Future<void> _openDetail(Map<String, dynamic> teller) async {
     await Navigator.of(context).push(
@@ -377,8 +377,7 @@ class _TellerCashAccountDetailState extends State<_TellerCashAccountDetail> {
     }
   }
 
-  String _money(dynamic value) =>
-      'USD ${(double.tryParse(value?.toString() ?? '') ?? 0).toStringAsFixed(2)}';
+  String _money(dynamic value) => ClickCircuitFormatters.money(value);
 
   @override
   Widget build(BuildContext context) {

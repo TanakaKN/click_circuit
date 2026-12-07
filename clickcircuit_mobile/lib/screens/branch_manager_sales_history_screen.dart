@@ -3,6 +3,7 @@ import 'package:http/http.dart' as http;
 
 import '../services/app_error_handler.dart';
 import '../services/platform_admin_api.dart';
+import '../utils/clickcircuit_formatters.dart';
 
 class BranchManagerSalesHistoryScreen extends StatefulWidget {
   final String token;
@@ -50,7 +51,7 @@ class _BranchManagerSalesHistoryScreenState
   }
 
   String _money(dynamic value) {
-    return 'USD ${_amount(value).toStringAsFixed(2)}';
+    return ClickCircuitFormatters.money(value);
   }
 
   DateTime? _parseDate(dynamic value) {
@@ -222,7 +223,7 @@ class _BranchManagerSalesHistoryScreenState
                       contentPadding: EdgeInsets.zero,
                       title: Text('${item['product_name'] ?? 'Product'}'),
                       subtitle: Text(
-                        'Quantity: ${item['quantity'] ?? '-'}'
+                        'Quantity: ${item['quantity'] == null ? '-' : ClickCircuitFormatters.stock(item['quantity'])}'
                         ' × ${_money(item['unit_price'])}',
                       ),
                       trailing: Text(_money(item['line_total'])),

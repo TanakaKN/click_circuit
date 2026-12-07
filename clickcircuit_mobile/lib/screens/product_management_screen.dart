@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../services/app_error_handler.dart';
 import '../services/platform_admin_api.dart';
 import '../services/transaction_sync_service.dart';
+import '../utils/clickcircuit_formatters.dart';
 
 class ProductManagementScreen extends StatefulWidget {
   final String initialToken;
@@ -150,7 +151,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
 
   String _money(dynamic value) {
     final amount = double.tryParse(value?.toString() ?? '') ?? 0;
-    return amount.toStringAsFixed(2);
+    return ClickCircuitFormatters.amount(amount);
   }
 
   Future<void> _showProductDialog({Map<String, dynamic>? product}) async {
@@ -562,7 +563,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
                             ),
                           ),
                           Text(
-                            quantity,
+                            ClickCircuitFormatters.stock(quantity),
                             style: const TextStyle(
                               color: darkText,
                               fontWeight: FontWeight.w600,
@@ -864,7 +865,9 @@ class _StockAdjustmentDialogState extends State<_StockAdjustmentDialog> {
                   const SizedBox(height: 8),
                   Text('Branch: ${widget.branchName}'),
                   const SizedBox(height: 8),
-                  Text('Current quantity: ${widget.currentQuantity}'),
+                  Text(
+                    'Current quantity: ${ClickCircuitFormatters.stock(widget.currentQuantity)}',
+                  ),
                   const SizedBox(height: 16),
                   TextFormField(
                     controller: _quantityController,

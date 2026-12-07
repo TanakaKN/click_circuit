@@ -8,6 +8,7 @@ import '../services/app_error_handler.dart';
 import '../services/offline_store.dart';
 import '../services/platform_admin_api.dart';
 import '../services/sales_records_api.dart';
+import '../utils/clickcircuit_formatters.dart';
 
 class BusinessReportsScreen extends StatefulWidget {
   final String token;
@@ -85,7 +86,7 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
   double _number(dynamic value) =>
       double.tryParse(value?.toString() ?? '') ?? 0;
 
-  String _money(dynamic value) => 'USD ${_number(value).toStringAsFixed(2)}';
+  String _money(dynamic value) => ClickCircuitFormatters.money(value);
 
   String _liveCashDisplay() {
     if (_liveCashLoading) return 'Updating…';
@@ -188,13 +189,13 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
   String _stockQuantity(dynamic value) {
     final quantity = num.tryParse(value?.toString() ?? '');
     if (quantity == null || !quantity.isFinite) return '—';
-    return quantity.toStringAsFixed(0);
+    return ClickCircuitFormatters.stock(quantity);
   }
 
   String _signedStockQuantity(dynamic value) {
     final quantity = num.tryParse(value?.toString() ?? '');
     if (quantity == null || !quantity.isFinite) return '—';
-    return '${quantity > 0 ? '+' : ''}${quantity.toStringAsFixed(0)}';
+    return ClickCircuitFormatters.signedStock(quantity);
   }
 
   List<Map<String, dynamic>> _rows(String key) {

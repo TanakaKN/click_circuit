@@ -9,7 +9,6 @@ import '../services/transaction_sync_service.dart';
 import '../utils/clickcircuit_formatters.dart';
 import 'branch_manager_pos_screen.dart';
 import 'cash_out_screen.dart';
-import 'creditors_screen.dart';
 import 'login_screen.dart';
 import 'printer_settings_screen.dart';
 
@@ -97,17 +96,6 @@ class _TellerDashboardState extends State<TellerDashboard> {
         branchId: widget.branchId,
         branchName: widget.branchName,
         showStockQuantity: false,
-      ),
-    ),
-  );
-
-  Future<void> _openCreditors() => Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (_) => CreditorsScreen(
-        initialToken: widget.token,
-        canManageAccounts: false,
-        readOnly: true,
-        cacheKey: 'creditors:${widget.branchId}',
       ),
     ),
   );
@@ -321,13 +309,6 @@ class _TellerDashboardState extends State<TellerDashboard> {
                   icon: Icons.point_of_sale_outlined,
                   accent: _blue,
                   onTap: _openPos,
-                ),
-                _tile(
-                  title: 'Creditors',
-                  subtitle: 'View balances and account history',
-                  icon: Icons.account_balance_wallet_outlined,
-                  accent: _orange,
-                  onTap: _openCreditors,
                 ),
                 _tile(
                   title: 'Expenses & drawings',

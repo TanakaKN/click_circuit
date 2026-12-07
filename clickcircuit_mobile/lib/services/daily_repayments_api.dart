@@ -2,6 +2,7 @@ import 'package:http/http.dart' as http;
 
 import 'app_error_handler.dart';
 import 'platform_admin_api.dart';
+import '../utils/clickcircuit_formatters.dart';
 
 class DailyRepaymentsApi {
   static Future<Map<String, dynamic>> getSummary({
@@ -40,6 +41,6 @@ class DailyRepaymentsApi {
   }
 
   static String formatMoney(dynamic value) {
-    return 'USD ${readAmount(value).toStringAsFixed(2)}';
+    return ClickCircuitFormatters.money(readAmount(value));
   }
 }

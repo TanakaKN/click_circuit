@@ -4,6 +4,7 @@ import '../services/app_error_handler.dart';
 
 import '../services/platform_admin_api.dart';
 import '../services/sales_records_api.dart';
+import '../utils/clickcircuit_formatters.dart';
 
 /// Server-backed records only. Reversals require an online connection.
 class SalesRecordsScreen extends StatefulWidget {
@@ -53,14 +54,13 @@ class _SalesRecordsScreenState extends State<SalesRecordsScreen> {
       '${date.day.toString().padLeft(2, '0')}/'
       '${date.month.toString().padLeft(2, '0')}/${date.year}';
 
-  String _money(dynamic amount) =>
-      'USD ${(double.tryParse('$amount') ?? 0).toStringAsFixed(2)}';
+  String _money(dynamic amount) => ClickCircuitFormatters.money(amount);
 
   // Display whole-unit quantities, without altering inventory or sale data.
   String _quantity(dynamic value) {
     final number = num.tryParse(value?.toString() ?? '');
     if (number == null || !number.isFinite) return '—';
-    return number.toStringAsFixed(0);
+    return ClickCircuitFormatters.stock(number);
   }
 
   String _when(dynamic value) {

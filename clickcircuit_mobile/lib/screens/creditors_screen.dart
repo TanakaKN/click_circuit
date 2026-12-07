@@ -4,6 +4,7 @@ import '../services/app_error_handler.dart';
 
 import '../services/creditors_api.dart';
 import '../services/offline_store.dart';
+import '../utils/clickcircuit_formatters.dart';
 import 'creditor_details_screen.dart';
 
 class CreditorsScreen extends StatefulWidget {
@@ -162,10 +163,7 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
     }
   }
 
-  String _money(dynamic value) {
-    final amount = double.tryParse(value?.toString() ?? '') ?? 0;
-    return '\$${amount.toStringAsFixed(2)}';
-  }
+  String _money(dynamic value) => '\$${ClickCircuitFormatters.amount(value)}';
 
   Widget _buildSummaryCard({
     required String title,

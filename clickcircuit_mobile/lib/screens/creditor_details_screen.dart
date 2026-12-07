@@ -7,6 +7,7 @@ import '../services/offline_store.dart';
 import '../services/platform_admin_api.dart';
 import '../services/printer_service.dart';
 import '../services/transaction_sync_service.dart';
+import '../utils/clickcircuit_formatters.dart';
 
 class CreditorDetailsScreen extends StatefulWidget {
   final String token;
@@ -52,10 +53,7 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
     return ClickCircuitErrorHandler.isSafeToQueue(error);
   }
 
-  String _money(dynamic value) {
-    final amount = double.tryParse(value?.toString() ?? '') ?? 0;
-    return '\$${amount.toStringAsFixed(2)}';
-  }
+  String _money(dynamic value) => '\$${ClickCircuitFormatters.amount(value)}';
 
   double _number(dynamic value) =>
       double.tryParse(value?.toString() ?? '') ?? 0;
@@ -958,7 +956,13 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
                                     raw['product_name']?.toString() ?? '',
                                   ),
                                 ),
-                                Text(raw['quantity']?.toString() ?? ''),
+                                Text(
+                                  raw['quantity'] == null
+                                      ? ''
+                                      : ClickCircuitFormatters.stock(
+                                          raw['quantity'],
+                                        ),
+                                ),
                                 Text(_money(raw['unit_cost_price'])),
                                 Text(_money(raw['total_cost'])),
                               ],
@@ -1359,8 +1363,8 @@ class _CreditorPaymentDialogState extends State<_CreditorPaymentDialog> {
                 alignment: Alignment.centerLeft,
                 child: Text(
                   widget.outstanding < 0
-                      ? 'Customer credit available: USD ${(-widget.outstanding).toStringAsFixed(2)}'
-                      : 'Outstanding balance: USD ${widget.outstanding.toStringAsFixed(2)}',
+                      ? 'Customer credit available: ${ClickCircuitFormatters.money(-widget.outstanding)}'
+                      : 'Outstanding balance: ${ClickCircuitFormatters.money(widget.outstanding)}',
                   style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
               ),

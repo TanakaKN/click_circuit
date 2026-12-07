@@ -195,7 +195,7 @@ class _CashBookScreenState extends State<CashBookScreen> {
       builder: (dialogContext) => AlertDialog(
         title: const Text('Confirm new cash baseline'),
         content: Text(
-          'You counted USD ${entry['amount']} in ${widget.branchName}. '
+          'You counted ${_money(entry['amount'])} in ${widget.branchName}. '
           'This will replace the previous cash baseline, not add to it. '
           'Have all pending offline transactions been synchronized?',
         ),

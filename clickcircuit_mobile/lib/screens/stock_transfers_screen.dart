@@ -6,6 +6,7 @@ import '../services/offline_store.dart';
 import '../services/platform_admin_api.dart';
 import '../services/stock_transfers_api.dart';
 import '../services/transaction_sync_service.dart';
+import '../utils/clickcircuit_formatters.dart';
 
 class StockTransfersScreen extends StatefulWidget {
   final String token;
@@ -145,8 +146,7 @@ class _StockTransfersScreenState extends State<StockTransfersScreen> {
     await _loadHistory();
   }
 
-  String _money(dynamic value) =>
-      '\$${(double.tryParse(value?.toString() ?? '') ?? 0).toStringAsFixed(2)}';
+  String _money(dynamic value) => '\$${ClickCircuitFormatters.amount(value)}';
 
   String _when(dynamic value) {
     final date = DateTime.tryParse(value?.toString() ?? '')?.toLocal();
@@ -189,7 +189,7 @@ class _StockTransfersScreenState extends State<StockTransfersScreen> {
                       children: [
                         Expanded(child: Text(item['product_name'].toString())),
                         Text(
-                          '${item['quantity']} × '
+                          '${ClickCircuitFormatters.stock(item['quantity'])} × '
                           '${_money(item['unit_cost_price'])} = '
                           '${_money(item['total_cost'])}',
                         ),
@@ -597,7 +597,7 @@ class _NewStockTransferScreenState extends State<_NewStockTransferScreen> {
   double get _totalCost =>
       _items.fold<double>(0, (total, item) => total + item.total);
 
-  String _money(double value) => '\$${value.toStringAsFixed(2)}';
+  String _money(double value) => '\$${ClickCircuitFormatters.amount(value)}';
 
   Future<void> _addItem() async {
     final product = _product(_productId);
@@ -858,7 +858,7 @@ class _NewStockTransferScreenState extends State<_NewStockTransferScreen> {
       return DropdownMenuItem(
         value: _id(product['id']),
         child: Text(
-          '${product['name']} · ${stock?['quantity']} available',
+          '${product['name']} · ${ClickCircuitFormatters.stock(stock?['quantity'])} available',
           overflow: TextOverflow.ellipsis,
         ),
       );
@@ -998,7 +998,7 @@ class _NewStockTransferScreenState extends State<_NewStockTransferScreen> {
                             labelText: 'Quantity',
                             helperText: _productId == null
                                 ? null
-                                : 'Available: ${_stockFor(_productId)?['quantity'] ?? '0'}',
+                                : 'Available: ${ClickCircuitFormatters.stock(_stockFor(_productId)?['quantity'])}',
                           ),
                           onChanged: (_) => setState(() {}),
                         );
