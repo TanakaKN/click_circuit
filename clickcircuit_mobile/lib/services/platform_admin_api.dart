@@ -27,6 +27,14 @@ class PlatformAdminApi {
     return _handleResponse(response);
   }
 
+  static Future<Map<String, dynamic>> getBestSellingProducts({
+    required String token,
+    required String branchId,
+  }) => _get(
+    '/api/sales/best-selling-products/?branch_id=${Uri.encodeQueryComponent(branchId)}',
+    token: token,
+  );
+
   static Future<Map<String, dynamic>> _post(
     String path, {
     required String token,

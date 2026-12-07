@@ -232,11 +232,7 @@ class _TellerDashboardState extends State<TellerDashboard> {
   Widget _dashboard() {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final columns = constraints.maxWidth >= 900
-            ? 4
-            : constraints.maxWidth >= 560
-            ? 2
-            : 2;
+        final tileWidth = (constraints.maxWidth - 36 - 12) / 2;
         return ListView(
           padding: const EdgeInsets.all(18),
           children: [
@@ -296,7 +292,7 @@ class _TellerDashboardState extends State<TellerDashboard> {
             ),
             const SizedBox(height: 12),
             GridView.count(
-              crossAxisCount: columns,
+              crossAxisCount: 2,
               crossAxisSpacing: 12,
               mainAxisSpacing: 12,
               mainAxisExtent: 156,
@@ -317,14 +313,21 @@ class _TellerDashboardState extends State<TellerDashboard> {
                   accent: _orange,
                   onTap: () => setState(() => _section = 3),
                 ),
-                _tile(
+              ],
+            ),
+            const SizedBox(height: 12),
+            Center(
+              child: SizedBox(
+                width: tileWidth,
+                height: 156,
+                child: _tile(
                   title: 'Settings',
                   subtitle: 'Password, printer and sign out',
                   icon: Icons.settings_outlined,
                   accent: _orange,
                   onTap: () => setState(() => _section = 2),
                 ),
-              ],
+              ),
             ),
           ],
         );

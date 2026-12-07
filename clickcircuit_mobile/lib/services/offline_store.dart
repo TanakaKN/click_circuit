@@ -147,8 +147,38 @@ class OfflineStore {
       row['quantity'] = (current - sold).toStringAsFixed(3);
       rawRows[rawRows.indexOf(rawRow)] = row;
     }
-    stock['results'] = rawRows;
+    if (stock.containsKey('stock')) {
+      stock['stock'] = rawRows;
+    } else if (stock.containsKey('results')) {
+      stock['results'] = rawRows;
+    } else {
+      stock['data'] = rawRows;
+    }
     snapshot['stock'] = stock;
+    final sales = snapshot['sales'] is Map
+        ? Map<String, dynamic>.from(snapshot['sales'] as Map)
+        : <String, dynamic>{};
+    final rows = (sales['products'] is List)
+        ? List<dynamic>.from(sales['products'] as List)
+        : <dynamic>[];
+    for (final entry in quantities.entries) {
+      final index = rows.indexWhere(
+        (row) => row is Map && row['product_id']?.toString() == entry.key,
+      );
+      final row = index < 0
+          ? <String, dynamic>{'product_id': entry.key}
+          : Map<String, dynamic>.from(rows[index] as Map);
+      final current =
+          double.tryParse(row['quantity_sold']?.toString() ?? '') ?? 0;
+      row['quantity_sold'] = (current + entry.value).toString();
+      if (index < 0) {
+        rows.add(row);
+      } else {
+        rows[index] = row;
+      }
+    }
+    sales['products'] = rows;
+    snapshot['sales'] = sales;
     await saveSnapshot('catalogue:$branchId', snapshot);
   }
 

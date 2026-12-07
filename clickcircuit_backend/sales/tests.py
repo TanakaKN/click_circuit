@@ -10,7 +10,7 @@ from rest_framework.test import APIClient
 from accounts.models import AuditLog
 from creditors.models import Creditor, CreditorPayment, CreditTransaction
 from inventory.models import BranchStock, Product, StockMovement
-from shops.models import Branch, Shop
+from shops.models import Branch, BranchStaffAssignment, Shop
 from sales.models import CashOutCategory, CashOutEntry, Sale, SaleItem
 
 User = get_user_model()
@@ -221,7 +221,7 @@ class CheckoutApiTests(TestCase):
         response = self.client.post(
             "/api/sales/checkout/",
             self.checkout_payload(items=[{
-                "product_id": str(self.product.id), "quantity": "6.000"
+                "product_id": str(self.product.id), "quantity": "7.001"
             }]),
             format="json",
         )
@@ -229,6 +229,71 @@ class CheckoutApiTests(TestCase):
         self.assertEqual(Sale.objects.count(), 0)
         self.stock.refresh_from_db()
         self.assertEqual(self.stock.quantity, Decimal("5.000"))
+
+    def test_sales_allow_shortfall_to_minus_two_but_not_beyond(self):
+        self.stock.quantity = Decimal("0")
+        self.stock.save(update_fields=["quantity"])
+        for expected in (Decimal("-1"), Decimal("-2")):
+            response = self.client.post(
+                "/api/sales/checkout/",
+                self.checkout_payload(items=[{
+                    "product_id": str(self.product.id), "quantity": "1"
+                }]),
+                format="json",
+            )
+            self.assertEqual(response.status_code, 201, response.data)
+            self.stock.refresh_from_db()
+            self.assertEqual(self.stock.quantity, expected)
+        response = self.client.post(
+            "/api/sales/checkout/",
+            self.checkout_payload(items=[{
+                "product_id": str(self.product.id), "quantity": "1"
+            }]),
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400, response.data)
+        self.stock.refresh_from_db()
+        self.assertEqual(self.stock.quantity, Decimal("-2"))
+        stock = self.client.get("/api/inventory/stock/")
+        self.assertEqual(stock.status_code, 200, stock.data)
+        rows = stock.data.get("results", stock.data) if isinstance(stock.data, dict) else stock.data
+        self.assertEqual(Decimal(rows[0]["quantity"]), Decimal("-2"))
+
+    def test_best_sellers_rank_units_and_exclude_reversed_sales(self):
+        other = Product.objects.create(
+            shop=self.shop, sku="OTHER", name="Other",
+            standard_price=Decimal("1"),
+        )
+        BranchStock.objects.create(branch=self.branch, product=other, quantity=10)
+        self.client.post("/api/sales/checkout/", self.checkout_payload(), format="json")
+        sale = self.client.post(
+            "/api/sales/checkout/",
+            self.checkout_payload(items=[{"product_id": str(other.id), "quantity": "3"}]),
+            format="json",
+        )
+        response = self.client.get(
+            "/api/sales/best-selling-products/", {"branch_id": str(self.branch.id)}
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(
+            [row["product_id"] for row in response.data["products"]],
+            [str(other.id), str(self.product.id)],
+        )
+        Sale.objects.filter(pk=sale.data["sale"]["id"]).update(status=Sale.Status.REVERSED)
+        response = self.client.get(
+            "/api/sales/best-selling-products/", {"branch_id": str(self.branch.id)}
+        )
+        self.assertEqual([row["product_id"] for row in response.data["products"]], [str(self.product.id)])
+
+    def test_best_sellers_respects_teller_branch(self):
+        teller = User.objects.create_user(username="ranking_teller", password="test-password-123", role="teller")
+        BranchStaffAssignment.objects.create(user=teller, branch=self.branch)
+        other_branch = Branch.objects.create(shop=self.shop, code="other", name="Other")
+        self.client.force_authenticate(teller)
+        response = self.client.get("/api/sales/best-selling-products/", {"branch_id": str(other_branch.id)})
+        self.assertEqual(response.status_code, 403)
+        response = self.client.get("/api/sales/best-selling-products/", {"branch_id": "invalid"})
+        self.assertEqual(response.status_code, 400)
 
     def test_credit_checkout_records_debt_once_and_deducts_stock(self):
         response = self.client.post(

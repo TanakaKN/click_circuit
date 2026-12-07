@@ -1,4 +1,5 @@
 from decimal import Decimal, ROUND_HALF_UP
+from uuid import UUID
 
 from django.db import transaction
 from django.shortcuts import get_object_or_404
@@ -144,7 +145,7 @@ class CheckoutView(APIView):
                 product = products[row["product_id"]]
                 quantity = row["quantity"]
                 stock = stock_rows[row["product_id"]]
-                if stock.quantity < quantity:
+                if stock.quantity - quantity < Decimal("-2"):
                     return Response(
                         {
                             "error": f"Insufficient stock for {product.name}.",
@@ -387,3 +388,35 @@ class SalesHistoryView(APIView):
                 },
             }
         )
+
+
+class BestSellingProductsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        shop, assigned_branch = _shop_context(request.user)
+        try:
+            branch_id = UUID(request.query_params.get("branch_id", ""))
+        except (ValueError, TypeError):
+            return Response({"detail": "Select a valid branch."}, status=400)
+        branch = get_object_or_404(
+            Branch, id=branch_id, shop=shop, status=Branch.Status.ACTIVE
+        )
+        if assigned_branch is not None and branch.id != assigned_branch.id:
+            raise PermissionDenied("You can view only your assigned branch.")
+        products = (
+            SaleItem.objects.filter(
+                sale__branch=branch,
+                sale__status=Sale.Status.COMPLETED,
+                sale__reversal__isnull=True,
+            )
+            .values("product_id")
+            .annotate(quantity_sold=Sum("quantity"))
+            .order_by("-quantity_sold", "product_id")
+        )
+        return Response({
+            "products": [
+                {"product_id": str(row["product_id"]), "quantity_sold": str(row["quantity_sold"])}
+                for row in products
+            ]
+        })

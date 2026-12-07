@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -45,6 +46,8 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
 
   bool _loading = true;
   bool _processing = false;
+  bool _catalogueRefreshInProgress = false;
+  Timer? _catalogueRefreshTimer;
 
   String? _error;
   String _search = '';
@@ -57,10 +60,16 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
   void initState() {
     super.initState();
     _loadCatalogue();
+    _catalogueRefreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (!_loading && !_processing && !_catalogueRefreshInProgress) {
+        _loadCatalogue(background: true);
+      }
+    });
   }
 
   @override
   void dispose() {
+    _catalogueRefreshTimer?.cancel();
     _searchController.dispose();
     _amountController.dispose();
     _notesController.dispose();
@@ -110,6 +119,51 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
 
   bool _isNetworkError(Object error) {
     return ClickCircuitErrorHandler.isSafeToQueue(error);
+  }
+
+  Future<bool> _hasPending(String type, {String? creditorId}) async {
+    final events = await OfflineStore.pendingEvents();
+    return events.any((event) {
+      if (event.eventType != type) return false;
+      final payload = jsonDecode(event.payloadJson);
+      if (payload is! Map) return false;
+      if (type == 'sale') {
+        return creditorId == null
+            ? payload['branch_id']?.toString() == widget.branchId
+            : payload['creditor_id']?.toString() == creditorId;
+      }
+      return payload['creditor_id']?.toString() == creditorId;
+    });
+  }
+
+  Future<Map<String, dynamic>> _updateCachedCreditor(
+    Map<String, dynamic> creditor,
+    double balanceChange,
+  ) async {
+    final previous =
+        creditor['outstanding_balance'] ??
+        creditor['current_balance'] ??
+        creditor['balance'];
+    final parsedBalance = double.tryParse(previous?.toString() ?? '');
+    final available = double.tryParse(
+      creditor['available_credit']?.toString() ?? '',
+    );
+    final updated = <String, dynamic>{
+      ...creditor,
+      'outstanding_balance': parsedBalance == null
+          ? null
+          : (parsedBalance + balanceChange).toStringAsFixed(2),
+      if (available != null)
+        'available_credit': (available - balanceChange).toStringAsFixed(2),
+    };
+    final index = _creditors.indexWhere(
+      (item) => _id(item['id']) == _id(creditor['id']),
+    );
+    if (index >= 0) _creditors[index] = updated;
+    await OfflineStore.saveSnapshot('creditors:${widget.branchId}', {
+      'accounts': _creditors,
+    });
+    return updated;
   }
 
   void _message(String text) {
@@ -163,11 +217,15 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
     throw const ClickCircuitException(ClickCircuitErrorKind.unexpected);
   }
 
-  Future<void> _loadCatalogue() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  Future<void> _loadCatalogue({bool background = false}) async {
+    if (_catalogueRefreshInProgress) return;
+    _catalogueRefreshInProgress = true;
+    if (!background) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
 
     try {
       final catalogue = await BranchManagerPosCatalogue.load(
@@ -180,14 +238,21 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
       setState(() {
         _catalogue = catalogue;
         _loading = false;
+        _error = null;
       });
     } catch (error) {
       if (!mounted) return;
 
-      setState(() {
-        _loading = false;
-        _error = _errorMessage(error);
-      });
+      if (background) {
+        _message('Product refresh failed: ${_errorMessage(error)}');
+      } else {
+        setState(() {
+          _loading = false;
+          _error = _errorMessage(error);
+        });
+      }
+    } finally {
+      _catalogueRefreshInProgress = false;
     }
   }
 
@@ -237,6 +302,8 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
 
     setState(() {
       _cart[product.id] = current + 1;
+      _searchController.clear();
+      _search = '';
     });
   }
 
@@ -266,6 +333,25 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
   }
 
   Future<void> _loadCreditors() async {
+    final pending = await OfflineStore.pendingEvents();
+    if (pending.any((event) {
+      if (event.eventType == 'credit_payment') return true;
+      if (event.eventType != 'sale') return false;
+      final payload = jsonDecode(event.payloadJson);
+      return payload is Map && payload['payment_method'] == 'credit';
+    })) {
+      final snapshot = await OfflineStore.readSnapshot(
+        'creditors:${widget.branchId}',
+      );
+      final accounts = snapshot?['accounts'];
+      if (accounts is List) {
+        _creditors = accounts
+            .whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item))
+            .toList();
+        return;
+      }
+    }
     try {
       final response = await _get('/api/creditors/accounts/');
       _creditors = _extractList(response, 'creditors');
@@ -275,7 +361,8 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
       await OfflineStore.saveSnapshot('creditors:${widget.branchId}', {
         'accounts': _creditors,
       });
-    } catch (_) {
+    } catch (error) {
+      if (!_isNetworkError(error)) rethrow;
       final snapshot = await OfflineStore.readSnapshot(
         'creditors:${widget.branchId}',
       );
@@ -382,11 +469,20 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
 
   Future<void> _checkout() async {
     if (_processing || _cart.isEmpty) return;
+    if (_catalogueRefreshInProgress) {
+      _message('Products are refreshing. Please try checkout again.');
+      return;
+    }
 
     for (final entry in _cart.entries) {
       final product = _productById(entry.key);
 
-      if (product == null || entry.value > product.availableQuantity) {
+      if (product == null ||
+          !BranchManagerPosCatalogue.canSell(
+            product: product,
+            cartQuantity: 0,
+            quantityToAdd: entry.value,
+          )) {
         _message('Cart stock is no longer valid. Refresh products.');
         return;
       }
@@ -435,12 +531,22 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
       }
 
       late Map<String, dynamic> result;
-      var queuedOffline = false;
-      try {
-        result = await _post('/api/sales/checkout/', body);
-      } catch (error) {
-        if (!_isNetworkError(error)) rethrow;
-        queuedOffline = true;
+      var queuedOffline = await _hasPending('sale');
+      if (!queuedOffline && _paymentMethod == 'credit') {
+        queuedOffline = await _hasPending(
+          'credit_payment',
+          creditorId: _id(_selectedCreditor?['id']),
+        );
+      }
+      if (!queuedOffline) {
+        try {
+          result = await _post('/api/sales/checkout/', body);
+        } catch (error) {
+          if (!_isNetworkError(error)) rethrow;
+          queuedOffline = true;
+        }
+      }
+      if (queuedOffline) {
         final eventId = body['client_event_id']!.toString();
         final queuedItems = _cart.entries.map((entry) {
           final product = _productById(entry.key)!;
@@ -463,6 +569,9 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
           branchId: widget.branchId,
           quantities: Map<String, int>.from(_cart),
         );
+        if (_paymentMethod == 'credit' && _selectedCreditor != null) {
+          await _updateCachedCreditor(_selectedCreditor!, _cartTotal);
+        }
         final receipt = 'OFF-${eventId.substring(0, 8).toUpperCase()}';
         result = {
           'sale': {
@@ -639,6 +748,11 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
     setState(() => _processing = true);
 
     try {
+      final tellerName = await LocalAuthService.activeUsername();
+      if (tellerName == null || tellerName.isEmpty) {
+        _message('Sign in again to identify the cashier for this payment.');
+        return;
+      }
       final eventId = TransactionSyncService.newEventId();
       final paymentPayload = <String, dynamic>{
         'client_event_id': eventId,
@@ -651,46 +765,75 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
         'notes': notes,
       };
       late Map<String, dynamic> paymentResult;
-      var queuedOffline = false;
-      try {
-        paymentResult = await _post('/api/creditors/payments/', paymentPayload);
-      } catch (error) {
-        if (!_isNetworkError(error)) rethrow;
-        queuedOffline = true;
+      var queuedOffline = await _hasPending(
+        'credit_payment',
+        creditorId: _id(creditor['id']),
+      );
+      if (!queuedOffline) {
+        queuedOffline = await _hasPending(
+          'sale',
+          creditorId: _id(creditor['id']),
+        );
+      }
+      if (!queuedOffline) {
+        try {
+          paymentResult = await _post(
+            '/api/creditors/payments/',
+            paymentPayload,
+          );
+        } catch (error) {
+          if (!_isNetworkError(error)) rethrow;
+          queuedOffline = true;
+        }
+      }
+      if (queuedOffline) {
         await TransactionSyncService.enqueue(
           eventType: 'credit_payment',
-          actorUsername: await LocalAuthService.activeUsername() ?? '',
+          actorUsername: tellerName,
           eventId: eventId,
           payload: paymentPayload,
         );
-        paymentResult = const {};
+        final updated = await _updateCachedCreditor(creditor, -amount);
+        paymentResult = {
+          'creditor': updated,
+          'payment_id': 'OFF-${eventId.substring(0, 8).toUpperCase()}',
+        };
       }
 
-      if (!queuedOffline && await PrinterService.savedDevice() != null) {
+      String? printError;
+      if (await PrinterService.savedDevice() != null) {
         try {
           final updated = _asMap(paymentResult['creditor']);
           await PrinterService.printCreditorPaymentReceipt(
-            creditorName: creditor['name']?.toString() ?? 'Creditor',
+            creditorName:
+                (creditor['name'] ??
+                        creditor['full_name'] ??
+                        creditor['customer_name'] ??
+                        creditor['creditor_name'] ??
+                        'Creditor')
+                    .toString(),
             receiptReference: reference.isNotEmpty
                 ? reference
                 : paymentResult['payment_id']?.toString() ?? 'Payment',
             amount: amount.toStringAsFixed(2),
             paymentMethod: method,
             branchName: widget.branchName,
-            balance: updated['outstanding_balance']?.toString() ?? '0.00',
+            balance: updated['outstanding_balance']?.toString(),
+            balanceEstimated: queuedOffline,
             token: widget.token,
             branchId: widget.branchId,
-            tellerName: await LocalAuthService.activeUsername(),
+            tellerName: tellerName,
           );
-        } catch (printError) {
-          _message(
-            'Payment saved but printing failed: '
-            '${ClickCircuitErrorHandler.message(printError)}',
-          );
+        } catch (error) {
+          printError = ClickCircuitErrorHandler.message(error);
         }
+      } else {
+        printError = 'No receipt printer is configured.';
       }
       _message(
-        queuedOffline
+        printError != null
+            ? 'Payment saved but receipt was not printed: $printError'
+            : queuedOffline
             ? 'Repayment saved offline and pending sync.'
             : 'Creditor repayment recorded: '
                   '${PosFormatters.formatMoney(amount)}',
@@ -924,7 +1067,13 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
         ),
         Expanded(
           child: products.isEmpty
-              ? const Center(child: Text('No products found.'))
+              ? Center(
+                  child: Text(
+                    _search.trim().isEmpty
+                        ? 'No best-selling products yet. Search for a product.'
+                        : 'No available products found.',
+                  ),
+                )
               : ListView.builder(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                   itemCount: products.length,

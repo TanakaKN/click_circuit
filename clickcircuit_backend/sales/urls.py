@@ -1,7 +1,7 @@
 
 from django.urls import path
 
-from .views import CheckoutView, SalesHistoryView
+from .views import BestSellingProductsView, CheckoutView, SalesHistoryView
 from .daily_summary import DailySalesSummaryView
 from .business_reports import BusinessSalesReportView
 from .cash_out import CashOutCategoryListCreateView, CashOutEntryCreateView
@@ -28,6 +28,11 @@ urlpatterns = [
         "history/",
         SalesHistoryView.as_view(),
         name="sales-history",
+    ),
+    path(
+        "best-selling-products/",
+        BestSellingProductsView.as_view(),
+        name="best-selling-products",
     ),
     path(
         "daily-summary/",

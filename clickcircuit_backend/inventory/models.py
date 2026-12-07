@@ -81,7 +81,7 @@ class BranchStock(models.Model):
         max_digits=12,
         decimal_places=3,
         default=0,
-        validators=[MinValueValidator(0)],
+        validators=[MinValueValidator(-2)],
     )
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -93,8 +93,8 @@ class BranchStock(models.Model):
                 name="unique_product_stock_per_branch",
             ),
             models.CheckConstraint(
-                condition=models.Q(quantity__gte=0),
-                name="branch_stock_quantity_nonnegative",
+                condition=models.Q(quantity__gte=-2),
+                name="branch_stock_quantity_minimum",
             ),
         ]
 

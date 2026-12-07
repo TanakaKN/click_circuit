@@ -123,6 +123,12 @@ class PrinterService {
         : '${_money(amount)} (OWING)';
   }
 
+  static String paymentBalanceLabel(String? balance, {bool estimated = false}) {
+    return balance == null
+        ? 'Balance left: Pending sync'
+        : 'Balance left${estimated ? ' (estimated)' : ''}: ${_money(balance)}';
+  }
+
   static void _header(
     Ticket ticket,
     Map<String, String> config,
@@ -252,7 +258,8 @@ class PrinterService {
     required String amount,
     required String paymentMethod,
     required String branchName,
-    required String balance,
+    required String? balance,
+    bool balanceEstimated = false,
     String? tellerName,
     String? token,
     String? branchId,
@@ -280,7 +287,7 @@ class PrinterService {
         'Amount received: ${_money(amount)}',
         style: const PrintTextStyle(bold: true),
       );
-      ticket.text('Balance left: ${_signedBalance(balance)}');
+      ticket.text(paymentBalanceLabel(balance, estimated: balanceEstimated));
       _footer(ticket, config);
       await _manager.printTicket(ticket);
       await _manager.waitWriteComplete();
