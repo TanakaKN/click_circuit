@@ -19,3 +19,22 @@ cached account data and may change after synchronization.
 
 Deploy the backend migration before the updated mobile app:
 `python manage.py migrate`.
+
+## Daily cash and business value
+
+Daily cash accounts show each branch's cash sales less that day's expenses and
+drawings, including transactions by all staff. Teller drill-downs show the
+same calculation for each teller and retain cashbox and credit-sale details.
+Past teller activity remains attributed to the branch where it occurred.
+
+The owner overview's Business Value is a daily indicator, not total net worth:
+current active-branch stock at cost + today's cash sales + today's cash
+creditor repayments + net customer account balances - today's expenses and
+drawings. Positive customer balances add value; overpayments subtract it.
+It excludes opening cash, non-cash repayments, unrecorded debts and unsynced
+transactions. The figure refreshes while the dashboard is open.
+
+Stock values use current prices and quantities across active branches and
+products; negative quantities count as zero. Potential gross profit is selling
+value minus cost value, not realized profit. Cost-based totals show Incomplete
+if any positive stock has no cost price.

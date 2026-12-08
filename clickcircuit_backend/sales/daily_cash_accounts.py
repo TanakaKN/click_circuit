@@ -1,7 +1,7 @@
 from datetime import date
 from decimal import Decimal
 
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
@@ -98,6 +98,28 @@ def scoped_management(request):
     raise PermissionDenied("Only management users can view Daily Cash Accounts.")
 
 
+def tellers_for_branch(branch_id, selected):
+    activity = Q(pk__in=Sale.objects.filter(
+        branch_id=branch_id, occurred_at__date=selected,
+    ).values("cashier_id")) | Q(pk__in=CashOutEntry.objects.filter(
+        branch_id=branch_id, occurred_at__date=selected,
+    ).values("recorded_by_id")) | Q(pk__in=CreditorPayment.objects.filter(
+        branch_id=branch_id, occurred_at__date=selected,
+    ).values("received_by_id")) | Q(pk__in=CashAdjustment.objects.filter(
+        branch_id=branch_id, occurred_at__date=selected,
+    ).values("recorded_by_id")) | Q(pk__in=SaleReversal.objects.filter(
+        sale__branch_id=branch_id, reversed_at__date=selected,
+    ).values("sale__cashier_id"))
+    assigned = Q(
+        branch_assignments__branch_id=branch_id,
+        branch_assignments__status=BranchStaffAssignment.Status.ACTIVE,
+        is_active=True,
+    )
+    return User.objects.filter(role=User.Role.TELLER).filter(
+        assigned | activity
+    ).distinct().order_by("first_name", "last_name", "username")
+
+
 class DailyCashAccountsView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -115,31 +137,23 @@ class DailyCashAccountsView(APIView):
                 "totals": {"cashbox": "0.00", "credit_sales": "0.00"},
             })
 
-        tellers = (
-            User.objects.filter(
-                role=User.Role.TELLER,
-                is_active=True,
-                branch_assignments__status=BranchStaffAssignment.Status.ACTIVE,
-                branch_assignments__branch_id__in=branch_ids,
-            )
-            .distinct()
-            .select_related()
-            .order_by("first_name", "last_name", "username")
-        )
-
-        teller_ids = list(tellers.values_list("id", flat=True))
         sales = Sale.objects.filter(
             shop=shop,
             branch_id__in=branch_ids,
             occurred_at__date=selected,
-        ).select_related("cashier", "reversal")
+        )
 
         rows = []
         total_cashbox = ZERO
         total_credit = ZERO
 
-        for teller in tellers:
+        for branch, teller in (
+            (branch, teller)
+            for branch in branches
+            for teller in tellers_for_branch(branch.id, selected)
+        ):
             cash_sale_rows = sales.filter(
+                branch=branch,
                 cashier=teller,
                 payment_method=Sale.PaymentMethod.CASH,
                 status=Sale.Status.COMPLETED,
@@ -154,6 +168,7 @@ class DailyCashAccountsView(APIView):
             )
 
             credit_sales = sales.filter(
+                branch=branch,
                 cashier=teller,
                 payment_method=Sale.PaymentMethod.CREDIT,
                 status=Sale.Status.COMPLETED,
@@ -163,7 +178,7 @@ class DailyCashAccountsView(APIView):
             cash_repayments = (
                 CreditorPayment.objects.filter(
                     creditor__shop=shop,
-                    branch_id__in=branch_ids,
+                    branch=branch,
                     received_by=teller,
                     payment_method=CreditorPayment.PaymentMethod.CASH,
                     occurred_at__date=selected,
@@ -172,7 +187,7 @@ class DailyCashAccountsView(APIView):
 
             cash_ins = (
                 CashAdjustment.objects.filter(
-                    branch_id__in=branch_ids,
+                    branch=branch,
                     recorded_by=teller,
                     direction=CashAdjustment.Direction.IN,
                     occurred_at__date=selected,
@@ -181,14 +196,14 @@ class DailyCashAccountsView(APIView):
             cash_out_entries = (
                 CashOutEntry.objects.filter(
                     shop=shop,
-                    branch_id__in=branch_ids,
+                    branch=branch,
                     recorded_by=teller,
                     occurred_at__date=selected,
                 ).aggregate(total=Sum("amount"))["total"] or ZERO
             )
             cash_adjustments_out = (
                 CashAdjustment.objects.filter(
-                    branch_id__in=branch_ids,
+                    branch=branch,
                     recorded_by=teller,
                     direction=CashAdjustment.Direction.OUT,
                     occurred_at__date=selected,
@@ -197,7 +212,7 @@ class DailyCashAccountsView(APIView):
             cash_refunds = (
                 SaleReversal.objects.filter(
                     sale__shop=shop,
-                    sale__branch_id__in=branch_ids,
+                    sale__branch=branch,
                     sale__cashier=teller,
                     reversed_at__date=selected,
                     cash_refund__gt=ZERO,
@@ -208,12 +223,6 @@ class DailyCashAccountsView(APIView):
             cash_paid_out = cash_out_entries + cash_adjustments_out + cash_refunds
             cashbox = cash_received - cash_paid_out
 
-            assignment = teller.branch_assignments.filter(
-                status=BranchStaffAssignment.Status.ACTIVE,
-                branch_id__in=branch_ids,
-            ).select_related("branch").first()
-            branch_name = assignment.branch.name if assignment else ""
-
             total_cashbox += cashbox
             total_credit += credit_sales
             rows.append({
@@ -223,16 +232,35 @@ class DailyCashAccountsView(APIView):
                     or teller.username
                 ),
                 "username": teller.username,
-                "branch_id": str(assignment.branch_id) if assignment else None,
-                "branch_name": branch_name,
+                "branch_id": str(branch.id),
+                "branch_name": branch.name,
                 "cashbox": money(cashbox),
+                "net_cash_sales": money(cash_sales - cash_out_entries),
+                "cash_sales": money(cash_sales),
                 "credit_sales": money(credit_sales),
             })
 
-        branch_rows = [
-            {"id": str(branch.id), "name": branch.name}
-            for branch in branches
-        ]
+        branch_rows = []
+        for branch in branches:
+            branch_cash_sales = sales.filter(
+                branch=branch,
+                payment_method=Sale.PaymentMethod.CASH,
+                status=Sale.Status.COMPLETED,
+                reversal__isnull=True,
+            ).aggregate(total=Sum("total"))["total"] or ZERO
+            branch_outs = CashOutEntry.objects.filter(
+                shop=shop, branch=branch, occurred_at__date=selected,
+            )
+            expenses = branch_outs.filter(kind="expense").aggregate(total=Sum("amount"))["total"] or ZERO
+            drawings = branch_outs.filter(kind="drawing").aggregate(total=Sum("amount"))["total"] or ZERO
+            branch_rows.append({
+                "id": str(branch.id),
+                "name": branch.name,
+                "cash_sales": money(branch_cash_sales),
+                "expenses": money(expenses),
+                "drawings": money(drawings),
+                "net_cash_sales": money(branch_cash_sales - expenses - drawings),
+            })
         return Response({
             "date": selected.isoformat(),
             "timezone": timezone.get_current_timezone_name(),
@@ -253,24 +281,17 @@ class TellerCashAccountDetailView(APIView):
         shop, branches = scoped_management(request)
         branch_ids = list(branches.values_list("id", flat=True))
 
-        teller = (
-            User.objects.filter(
-                id=teller_id,
-                role=User.Role.TELLER,
-                is_active=True,
-                branch_assignments__status=BranchStaffAssignment.Status.ACTIVE,
-                branch_assignments__branch_id__in=branch_ids,
-            )
-            .distinct()
-            .first()
-        )
+        teller = None
+        teller_branch = None
+        for branch in branches:
+            teller = tellers_for_branch(branch.id, selected).filter(id=teller_id).first()
+            if teller:
+                teller_branch = branch
+                break
         if teller is None:
             raise PermissionDenied("Teller not found within your authorized scope.")
 
-        assignment = teller.branch_assignments.filter(
-            status=BranchStaffAssignment.Status.ACTIVE,
-            branch_id__in=branch_ids,
-        ).select_related("branch").first()
+        branch_ids = [teller_branch.id]
 
         sales = Sale.objects.filter(
             shop=shop,
@@ -331,7 +352,7 @@ class TellerCashAccountDetailView(APIView):
                 drawings += amount
             breakdown.append({
                 "time": timezone.localtime(entry.occurred_at).strftime("%H:%M"),
-                "category": entry.category.kind.title(),
+                "category": entry.kind.title(),
                 "reason": entry.category.name,
                 "description": entry.notes,
                 "amount": money(amount),
@@ -390,12 +411,13 @@ class TellerCashAccountDetailView(APIView):
                 "id": str(teller.id),
                 "name": f"{teller.first_name} {teller.last_name}".strip() or teller.username,
                 "username": teller.username,
-                "branch_id": str(assignment.branch_id) if assignment else None,
-                "branch_name": assignment.branch.name if assignment else "",
+                "branch_id": str(teller_branch.id),
+                "branch_name": teller_branch.name,
             },
             "summary": {
                 "cash_received": money(cash_received),
                 "cash_sales": money(cash_sales),
+                "net_cash_sales": money(cash_sales - expenses - drawings),
                 "cash_repayments": money(repayments),
                 "other_cash_received": money(adjustment_ins),
                 "expenses": money(expenses),

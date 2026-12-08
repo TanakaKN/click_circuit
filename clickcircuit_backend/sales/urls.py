@@ -15,7 +15,7 @@ urlpatterns = [
         name="daily-cash-accounts",
     ),
     path(
-        "daily-cash-accounts/<uuid:teller_id>/",
+        "daily-cash-accounts/<int:teller_id>/",
         TellerCashAccountDetailView.as_view(),
         name="daily-cash-account-detail",
     ),

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:clickcircuit_mobile/screens/branch_manager_daily_figures.dart';
 import 'package:clickcircuit_mobile/screens/daily_cash_accounts_screen.dart';
+import 'package:clickcircuit_mobile/screens/product_management_screen.dart';
 import 'package:clickcircuit_mobile/screens/stock_transfers_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,53 +12,125 @@ import 'package:http/testing.dart';
 http.Response _json(Object body) => http.Response(jsonEncode(body), 200);
 
 void main() {
-  testWidgets('daily cash accounts format summary and detail amounts', (
-    tester,
-  ) async {
-    await http.runWithClient(
-      () async {
-        await tester.pumpWidget(
-          const MaterialApp(
-            home: DailyCashAccountsScreen(
-              token: 'test',
-              branchId: '1',
-              allowBranchSelection: false,
+  testWidgets(
+    'product stock values show incomplete costs without hiding selling value',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1000, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      var complete = false;
+      await http.runWithClient(
+        () async {
+          await tester.pumpWidget(
+            const MaterialApp(
+              home: ProductManagementScreen(initialToken: 'test'),
             ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(find.text('USD 1,234.50'), findsWidgets);
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('Active products'), findsOneWidget);
+          expect(find.text('Stock at cost'), findsOneWidget);
+          expect(find.text('Stock at selling price'), findsOneWidget);
+          expect(find.text('Potential gross profit'), findsOneWidget);
+          expect(find.text('Incomplete'), findsNWidgets(2));
+          expect(find.text('USD 1,234.50'), findsOneWidget);
+          complete = true;
+          await tester.tap(find.byTooltip('Refresh products'));
+          await tester.pumpAndSettle();
+          expect(find.text('USD 800.00'), findsOneWidget);
+          expect(find.text('USD 434.50'), findsOneWidget);
+        },
+        () => MockClient((request) async {
+          if (request.url.path.contains('daily-summary')) {
+            return _json({
+              'stock_cost_complete': complete,
+              'stock_cost_value': complete ? '800.00' : null,
+              'stock_selling_value': '1234.50',
+              'stock_gross_profit': complete ? '434.50' : null,
+            });
+          }
+          if (request.url.path.contains('branches')) {
+            return _json({'branches': []});
+          }
+          return _json({'results': []});
+        }),
+      );
+    },
+  );
 
-        await tester.tap(find.text('Teller One'));
-        await tester.pumpAndSettle();
-        expect(find.text('USD 2,345.00'), findsOneWidget);
-        expect(find.text('USD 12.30'), findsOneWidget);
-      },
-      () => MockClient((request) async {
-        if (request.url.path.endsWith('/1/')) {
+  testWidgets(
+    'daily cash accounts drill into branch, teller, expenses and drawings',
+    (tester) async {
+      await http.runWithClient(
+        () async {
+          await tester.pumpWidget(
+            const MaterialApp(home: DailyCashAccountsScreen(token: 'test')),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('Net cash sales: USD 1,234.50'), findsOneWidget);
+          await tester.tap(find.text('Main Branch'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Teller One'));
+          await tester.pumpAndSettle();
+          expect(find.text('Cash sales'), findsOneWidget);
+          expect(find.text('USD 1,234.50'), findsOneWidget);
+          await tester.tap(find.text('Expenses'));
+          await tester.pumpAndSettle();
+          expect(find.text('USD 12.30'), findsOneWidget);
+          expect(find.text('Office supplies'), findsOneWidget);
+          expect(find.text('Owner withdrawal'), findsNothing);
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Drawings'));
+          await tester.pumpAndSettle();
+          expect(find.text('USD 50.00'), findsOneWidget);
+          expect(find.text('Owner withdrawal'), findsOneWidget);
+          expect(find.text('Office supplies'), findsNothing);
+        },
+        () => MockClient((request) async {
+          if (request.url.path.endsWith('/1/')) {
+            return _json({
+              'teller': {'name': 'Teller One', 'branch_name': 'Main Branch'},
+              'summary': {
+                'cash_received': '2345',
+                'net_cash_sales': '1234.5',
+                'expenses': '12.3',
+                'drawings': '50',
+              },
+              'cash_out_breakdown': [
+                {
+                  'time': '10:00',
+                  'category': 'Expense',
+                  'reason': 'Office supplies',
+                  'amount': '12.3',
+                },
+                {
+                  'time': '11:00',
+                  'category': 'Drawing',
+                  'reason': 'Owner withdrawal',
+                  'amount': '50',
+                },
+              ],
+            });
+          }
           return _json({
-            'teller': {'name': 'Teller One'},
-            'summary': {'cash_received': '2345'},
-            'cash_out_breakdown': [
-              {'time': '10:00', 'category': 'Expense', 'amount': '12.3'},
+            'branches': [
+              {'id': 'b1', 'name': 'Main Branch', 'net_cash_sales': '1234.5'},
             ],
+            'tellers': [
+              {
+                'teller_id': 1,
+                'name': 'Teller One',
+                'branch_id': 'b1',
+                'net_cash_sales': '1234.5',
+                'cashbox': '1234.5',
+                'credit_sales': '0',
+              },
+            ],
+            'totals': {'cashbox': '1234.5', 'credit_sales': '0'},
           });
-        }
-        return _json({
-          'branches': [],
-          'tellers': [
-            {
-              'teller_id': 1,
-              'name': 'Teller One',
-              'cashbox': '1234.5',
-              'credit_sales': '0',
-            },
-          ],
-          'totals': {'cashbox': '1234.5', 'credit_sales': '0'},
-        });
-      }),
-    );
-  });
+        }),
+      );
+    },
+  );
 
   testWidgets('daily net profit formats amounts and preserves incomplete', (
     tester,

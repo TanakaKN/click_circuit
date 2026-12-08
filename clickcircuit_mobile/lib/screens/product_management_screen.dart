@@ -34,6 +34,9 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
 
   String? _error;
   String? _stockError;
+  String? _valuationError;
+  bool _valuationLoading = true;
+  Map<String, dynamic>? _valuation;
 
   List<Map<String, dynamic>> _products = [];
   List<Map<String, dynamic>> _branches = [];
@@ -130,6 +133,43 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
         _stockError = ClickCircuitErrorHandler.message(e);
       });
     }
+    await _loadStockValuation();
+  }
+
+  Future<void> _loadStockValuation() async {
+    if (!mounted) return;
+    setState(() {
+      _valuationLoading = true;
+      _valuationError = null;
+    });
+    try {
+      final result = await PlatformAdminApi.getDailySalesSummary(token: _token);
+      if (!mounted) return;
+      setState(() {
+        _valuation = result;
+        _valuationLoading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _valuation = null;
+        _valuationError = ClickCircuitErrorHandler.message(error);
+        _valuationLoading = false;
+      });
+    }
+  }
+
+  String _stockValue(String field) {
+    if (_valuationLoading) return 'Loading';
+    if (_valuationError != null || _valuation == null) return 'Unavailable';
+    if (field != 'stock_selling_value' &&
+        _valuation!['stock_cost_complete'] == false) {
+      return 'Incomplete';
+    }
+    final value = double.tryParse(_valuation![field]?.toString() ?? '');
+    return value == null || !value.isFinite
+        ? 'Unavailable'
+        : ClickCircuitFormatters.money(value);
   }
 
   String _quantityFor(String productId, String branchId) {
@@ -407,6 +447,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
       );
 
       await _loadProducts();
+      await _loadBranchesAndStock();
     } catch (e) {
       if (!mounted) return;
 
@@ -717,6 +758,71 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
               ),
             ),
           ),
+          const SizedBox(height: 10),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              const gap = 8.0;
+              final columns = constraints.maxWidth >= 600 ? 3 : 2;
+              final width =
+                  (constraints.maxWidth - gap * (columns - 1)) / columns;
+              return Wrap(
+                spacing: gap,
+                runSpacing: gap,
+                children: [
+                  for (final item in [
+                    ('Stock at cost', 'stock_cost_value'),
+                    ('Stock at selling price', 'stock_selling_value'),
+                    ('Potential gross profit', 'stock_gross_profit'),
+                  ])
+                    SizedBox(
+                      width: width,
+                      child: Card(
+                        margin: EdgeInsets.zero,
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                item.$1,
+                                style: const TextStyle(
+                                  color: Color(0xFF475467),
+                                  fontSize: 12,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                _stockValue(item.$2),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: darkText,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+          if (_valuationError != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                'Stock values unavailable: $_valuationError',
+                style: const TextStyle(color: Color(0xFFB42318)),
+              ),
+            )
+          else if (!_valuationLoading &&
+              _valuation?['stock_cost_complete'] == false)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text(
+                'Add cost prices for stocked products to complete cost and profit values.',
+              ),
+            ),
           if (_error != null) ...[
             const SizedBox(height: 10),
             Text(

@@ -1,5 +1,5 @@
 
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 from django.db.models import Count, F, Q, Sum
 from django.utils import timezone
@@ -7,13 +7,62 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from creditors.models import CreditorPayment
+from creditors.models import CreditorPayment, CreditTransaction
+from inventory.models import BranchStock
 from shops.models import Branch, BranchStaffAssignment, Shop
 from .models import CashOutCategory
 
 from .models import CashOutEntry, Sale, SaleItem
 from .cash_book import get_cash_available_summary
 from .cash_book_models import CashAdjustment
+
+
+def owner_business_values(shop, cash_sales, cash_repayments, expenses, drawings):
+    stocks = BranchStock.objects.filter(
+        branch__shop=shop,
+        branch__status=Branch.Status.ACTIVE,
+        product__shop=shop,
+        product__active=True,
+        quantity__gt=0,
+    ).select_related("product")
+    cost = Decimal("0")
+    selling = Decimal("0")
+    missing_cost = False
+    for stock in stocks:
+        selling += stock.quantity * stock.product.standard_price
+        if stock.product.cost_price is None:
+            missing_cost = True
+        else:
+            cost += stock.quantity * stock.product.cost_price
+
+    transactions = CreditTransaction.objects.filter(creditor__shop=shop)
+    charges = transactions.filter(transaction_type__in=[
+        CreditTransaction.TransactionType.CREDIT_SALE,
+        CreditTransaction.TransactionType.DEBIT_ADJUSTMENT,
+        CreditTransaction.TransactionType.STOCK_TRANSFER,
+    ]).aggregate(total=Sum("amount"))["total"] or Decimal("0")
+    credits = transactions.filter(transaction_type__in=[
+        CreditTransaction.TransactionType.CREDIT_ADJUSTMENT,
+        CreditTransaction.TransactionType.SALE_RETURN,
+    ]).aggregate(total=Sum("amount"))["total"] or Decimal("0")
+    payments = CreditorPayment.objects.filter(
+        creditor__shop=shop,
+    ).aggregate(total=Sum("amount"))["total"] or Decimal("0")
+    net_creditors = charges - credits - payments
+
+    def amount(value):
+        return str(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+    return {
+        "stock_cost_value": None if missing_cost else amount(cost),
+        "stock_selling_value": amount(selling),
+        "stock_gross_profit": None if missing_cost else amount(selling - cost),
+        "stock_cost_complete": not missing_cost,
+        "creditor_net_balance": amount(net_creditors),
+        "business_value": None if missing_cost else amount(
+            cost + cash_sales + cash_repayments + net_creditors - expenses - drawings
+        ),
+    }
 
 
 class DailySalesSummaryView(APIView):
@@ -157,8 +206,7 @@ class DailySalesSummaryView(APIView):
             else None
         )
 
-        return Response(
-            {
+        result = {
                 "date": today.isoformat(),
                 "total_sales": str(total_sales),
                 "transaction_count": summary["transaction_count"],
@@ -182,5 +230,9 @@ class DailySalesSummaryView(APIView):
                 "net_profit": str(net_profit) if net_profit is not None else None,
                 "profit_data_complete": costs_complete,
                 "currency": "USD",
-            }
-        )
+        }
+        if role == "shopowner" and not branch_id:
+            result.update(owner_business_values(
+                shop, cash_sales, cash_repayment_total, expense_total, drawing_total,
+            ))
+        return Response(result)

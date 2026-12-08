@@ -109,6 +109,116 @@ class LegacyClientCompatibilityTests(TestCase):
             payload["creditor_id"] = str(self.creditor.pk)
         return payload
 
+    def test_daily_cash_accounts_loads_teller_cash_sales(self):
+        self.client.force_authenticate(self.teller)
+        sale = self.client.post(
+            "/api/sales/checkout/", self._legacy_sale_payload(), format="json"
+        )
+        self.assertEqual(sale.status_code, 201, sale.data)
+        self.client.force_authenticate(self.owner)
+        response = self.client.get("/api/sales/daily-cash-accounts/")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["tellers"][0]["cashbox"], "20.00")
+
+    def test_daily_accounts_group_branch_and_teller_sales_less_cash_outs(self):
+        drawing = CashOutCategory.objects.create(
+            shop=self.shop, kind=CashOutCategory.Kind.DRAWING, name="Owner draw",
+        )
+        self.client.force_authenticate(self.teller)
+        sale = self.client.post("/api/sales/checkout/", self._legacy_sale_payload(), format="json")
+        self.assertEqual(sale.status_code, 201, sale.data)
+        for category, amount in ((self.expense_category, "3"), (drawing, "2")):
+            CashOutEntry.objects.create(
+                shop=self.shop, branch=self.branch, category=category,
+                kind=category.kind, amount=Decimal(amount), recorded_by=self.teller,
+            )
+        self.client.force_authenticate(self.owner)
+        owner_sale = self.client.post("/api/sales/checkout/", self._legacy_sale_payload(), format="json")
+        self.assertEqual(owner_sale.status_code, 201, owner_sale.data)
+        CashOutEntry.objects.create(
+            shop=self.shop, branch=self.branch, category=self.expense_category,
+            kind=self.expense_category.kind, amount=Decimal("4"), recorded_by=self.owner,
+        )
+        BranchStaffAssignment.objects.filter(user=self.teller).update(branch=self.other_branch)
+        response = self.client.get("/api/sales/daily-cash-accounts/")
+        self.assertEqual(response.status_code, 200, response.data)
+        branch = next(row for row in response.data["branches"] if row["id"] == str(self.branch.id))
+        teller = next(row for row in response.data["tellers"] if row["branch_id"] == str(self.branch.id))
+        self.assertEqual(branch["net_cash_sales"], "31.00")
+        self.assertEqual(teller["net_cash_sales"], "15.00")
+        detail = self.client.get(
+            f"/api/sales/daily-cash-accounts/{self.teller.id}/",
+            {"branch_id": str(self.branch.id)},
+        )
+        self.assertEqual(detail.status_code, 200, detail.data)
+        self.assertEqual(detail.data["summary"]["net_cash_sales"], "15.00")
+        self.assertEqual(detail.data["summary"]["expenses"], "3.00")
+        self.assertEqual(detail.data["summary"]["drawings"], "2.00")
+        self.assertEqual(
+            {item["category"] for item in detail.data["cash_out_breakdown"]},
+            {"Expense", "Drawing"},
+        )
+
+    def test_owner_business_value_uses_stock_and_signed_customer_balances(self):
+        self.other_stock.quantity = Decimal("-2")
+        self.other_stock.save(update_fields=["quantity"])
+        self.client.force_authenticate(self.teller)
+        sale = self.client.post("/api/sales/checkout/", self._legacy_sale_payload(), format="json")
+        self.assertEqual(sale.status_code, 201, sale.data)
+        CreditTransaction.objects.create(
+            creditor=self.creditor, branch=self.branch,
+            transaction_type=CreditTransaction.TransactionType.DEBIT_ADJUSTMENT,
+            amount=Decimal("15"), recorded_by=self.owner,
+        )
+        overpaid = Creditor.objects.create(
+            shop=self.shop, name="Overpaid", credit_limit=0, created_by=self.owner,
+        )
+        for creditor in (self.creditor, overpaid):
+            CreditorPayment.objects.create(
+                creditor=creditor, branch=self.branch, amount=Decimal("3"),
+                payment_method="cash", received_by=self.teller,
+            )
+        drawing = CashOutCategory.objects.create(
+            shop=self.shop, kind=CashOutCategory.Kind.DRAWING, name="Draw",
+        )
+        for category, amount in ((self.expense_category, "3"), (drawing, "2")):
+            CashOutEntry.objects.create(
+                shop=self.shop, branch=self.branch, category=category,
+                kind=category.kind, amount=Decimal(amount), recorded_by=self.teller,
+            )
+        self.client.force_authenticate(self.owner)
+        response = self.client.get("/api/sales/daily-summary/")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["stock_cost_value"], "54.00")
+        self.assertEqual(response.data["stock_selling_value"], "180.00")
+        self.assertEqual(response.data["stock_gross_profit"], "126.00")
+        self.assertEqual(response.data["creditor_net_balance"], "9.00")
+        self.assertEqual(response.data["business_value"], "84.00")
+        self.stock.quantity = Decimal("1")
+        self.stock.save(update_fields=["quantity"])
+        self.assertEqual(self.client.get("/api/sales/daily-summary/").data["business_value"], "33.00")
+        self.product.cost_price = None
+        self.product.save(update_fields=["cost_price"])
+        incomplete = self.client.get("/api/sales/daily-summary/").data
+        self.assertIsNone(incomplete["stock_cost_value"])
+        self.assertIsNone(incomplete["business_value"])
+        self.assertEqual(incomplete["stock_selling_value"], "10.00")
+
+    def test_manager_cash_accounts_are_branch_scoped_and_do_not_expose_cost_values(self):
+        BranchStaffAssignment.objects.create(user=self.manager, branch=self.branch)
+        self.client.force_authenticate(self.manager)
+        accounts = self.client.get("/api/sales/daily-cash-accounts/")
+        self.assertEqual(accounts.status_code, 200, accounts.data)
+        self.assertEqual([row["id"] for row in accounts.data["branches"]], [str(self.branch.id)])
+        denied = self.client.get(
+            "/api/sales/daily-cash-accounts/", {"branch_id": str(self.other_branch.id)},
+        )
+        self.assertEqual(denied.status_code, 403)
+        summary = self.client.get("/api/sales/daily-summary/")
+        self.assertEqual(summary.status_code, 200, summary.data)
+        self.assertNotIn("business_value", summary.data)
+        self.assertNotIn("stock_cost_value", summary.data)
+
     def test_legacy_pos_cash_and_credit_payloads_keep_response_contract(self):
         cash = self.client.post(
             "/api/sales/checkout/",

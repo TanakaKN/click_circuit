@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../services/daily_repayments_api.dart';
@@ -60,6 +62,8 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
   bool _syncSettingsSaving = false;
   bool _syncNowBusy = false;
   int _pendingSyncCount = 0;
+  Timer? _financialRefreshTimer;
+  bool _financialRefreshInProgress = false;
 
   Map<String, dynamic>? _mainShop;
 
@@ -71,6 +75,17 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
     super.initState();
     _token = widget.initialToken;
     _loadDashboard();
+    _financialRefreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        _loadTodaySales();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _financialRefreshTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _loadDashboard() async {
@@ -323,6 +338,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
         ),
       ),
     );
+    if (mounted) _loadTodaySales();
   }
 
   Future<void> _openOwnerCashOut() async {
@@ -354,6 +370,8 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
   }
 
   Future<void> _loadTodaySales() async {
+    if (_financialRefreshInProgress) return;
+    _financialRefreshInProgress = true;
     try {
       final result = await PlatformAdminApi.getDailySalesSummary(token: _token);
       await OfflineStore.saveSnapshot('owner-daily-sales', result);
@@ -385,6 +403,8 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
         _todaySalesError = ClickCircuitErrorHandler.message(error);
         _todaySalesLoading = false;
       });
+    } finally {
+      _financialRefreshInProgress = false;
     }
   }
 
@@ -447,25 +467,27 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
     }
   }
 
-  void _openBranchTransfers() {
-    Navigator.of(context).push(
+  Future<void> _openBranchTransfers() async {
+    await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => OwnerBranchTransfersScreen(initialToken: _token),
       ),
     );
+    if (mounted) _loadTodaySales();
   }
 
-  void _openProducts() {
-    Navigator.of(context).push(
+  Future<void> _openProducts() async {
+    await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) =>
             ProductManagementScreen(initialToken: _token, username: _username),
       ),
     );
+    if (mounted) _loadTodaySales();
   }
 
-  void _openCreditors() {
-    Navigator.of(context).push(
+  Future<void> _openCreditors() async {
+    await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => CreditorsScreen(
           initialToken: _token,
@@ -474,6 +496,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
         ),
       ),
     );
+    if (mounted) _loadTodaySales();
   }
 
   Color _statusColor(String status) {
@@ -1434,6 +1457,17 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
     return ClickCircuitFormatters.money(cents / 100);
   }
 
+  String _businessValueDisplay() {
+    if (_todaySalesLoading) return 'Loading';
+    if (_todaySalesError == 'Showing saved daily totals') return 'Offline';
+    if (_todaySales == null) return 'Unavailable';
+    if (_todaySales?['stock_cost_complete'] == false) return 'Incomplete';
+    final cents = _salesAmountInCents(_todaySales?['business_value']);
+    return cents == null
+        ? 'Unavailable'
+        : ClickCircuitFormatters.money(cents / 100);
+  }
+
   Widget _buildTodayFinancialOverview() {
     final now = DateTime.now();
     final today =
@@ -1563,6 +1597,16 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                   value: _reportedCashMovementToday(),
                   footer:
                       'Cash sales + cash repayments - expenses - drawings + manual cash adjustments',
+                ),
+                _buildFinancialMetric(
+                  width: cardWidth,
+                  icon: Icons.assessment_outlined,
+                  title: 'Business Value',
+                  color: const Color(0xFF067647),
+                  value: _businessValueDisplay(),
+                  footer: _todaySales?['stock_cost_complete'] == false
+                      ? 'Add missing stock cost prices'
+                      : 'Stock at cost + today’s cash + customer balances − expenses and drawings',
                 ),
               ],
             );
