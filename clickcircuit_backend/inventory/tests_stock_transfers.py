@@ -15,7 +15,6 @@ from inventory.models import (
     StockTransfer,
     StockTransferItem,
 )
-from sales.cash_book_models import CashCount
 from sales.models import Sale
 from shops.models import Branch, Shop
 
@@ -172,11 +171,16 @@ class StockTransferApiTests(TestCase):
         self.assertEqual(self._create(changed_payload).status_code, 400)
 
     def test_creditor_transfer_posts_cost_value_to_authoritative_ledger(self):
-        CashCount.objects.create(
-            branch=self.branch_a,
-            amount=Decimal("75.00"),
-            recorded_by=self.owner,
+        cash_count = self.client.post(
+            "/api/sales/cash-book/",
+            {
+                "action": "count",
+                "branch_id": str(self.branch_a.id),
+                "amount": "75.00",
+            },
+            format="json",
         )
+        self.assertEqual(cash_count.status_code, 201, cash_count.data)
         cash_before = self.client.get(
             "/api/sales/cash-book/",
             {"branch_id": str(self.branch_a.id)},
@@ -230,7 +234,13 @@ class StockTransferApiTests(TestCase):
             f"/api/creditors/accounts/{self.creditor.id}/"
         )
         self.assertEqual(detail.status_code, 200)
-        transfer_history = detail.data["transactions"][0]["stock_transfer"]
+        transfer_transaction = next(
+            row
+            for row in detail.data["transactions"]
+            if row["type"] == CreditTransaction.TransactionType.STOCK_TRANSFER
+        )
+        transfer_history = transfer_transaction["stock_transfer"]
+        self.assertIsNotNone(transfer_history)
         oil = next(row for row in transfer_history["items"]
                    if row["product_name"] == "Cooking Oil")
         self.assertEqual(oil["unit_cost_price"], "2.50")

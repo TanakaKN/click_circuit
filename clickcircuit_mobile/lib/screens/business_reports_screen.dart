@@ -134,6 +134,11 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
             'Owner dashboard to start tracking cash on hand.';
       } else if (status == 'no_active_branches') {
         description = 'Add an active branch before tracking available cash.';
+      } else if (status == 'incomplete_unverified_time' ||
+          status == 'partial_incomplete') {
+        description =
+            'A historical cash count or adjustment has no verified server '
+            'acceptance time. The affected cash position is hidden.';
       } else {
         description = 'The server has not returned a verified cash position.';
       }
@@ -153,6 +158,40 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _transactionTimeIntegrityNotice() {
+    final raw = _report['transaction_time_integrity'];
+    if (raw is! Map || raw['status'] == 'complete') {
+      return const SizedBox.shrink();
+    }
+    final integrity = Map<String, dynamic>.from(raw);
+    final serverRecorded =
+        int.tryParse(integrity['server_recorded_fallback_count']?.toString() ?? '') ??
+        0;
+    final legacyRecorded =
+        int.tryParse(integrity['legacy_server_recorded_count']?.toString() ?? '') ??
+        0;
+    final unverified =
+        int.tryParse(integrity['unverified_count']?.toString() ?? '') ?? 0;
+    final details = <String>[
+      if (serverRecorded + legacyRecorded > 0)
+        '${serverRecorded + legacyRecorded} record(s) use server-recorded creation times',
+      if (unverified > 0)
+        '$unverified record(s) have no verifiable financial date and are excluded from dated totals',
+    ];
+    return Card(
+      color: const Color(0xFFFFF7E6),
+      child: ListTile(
+        leading: const Icon(Icons.warning_amber_rounded, color: Color(0xFFB54708)),
+        title: const Text('Financial timestamps are incomplete'),
+        subtitle: Text(
+          details.isEmpty
+              ? 'Some historical financial dates cannot be independently verified.'
+              : '${details.join('; ')}.',
+        ),
       ),
     );
   }
@@ -791,6 +830,21 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
                   : _money(v['stock_cost_value']),
             ),
             line(
+              'Net customer balances',
+              v['creditor_net_balance'] == null
+                  ? 'Unavailable'
+                  : _money(v['creditor_net_balance']),
+            ),
+            line(
+              'Business value',
+              v['business_value'] == null
+                  ? (v['stock_cost_complete'] == false
+                        ? 'Incomplete'
+                        : 'Unavailable')
+                  : _money(v['business_value']),
+              emphasis: true,
+            ),
+            line(
               'Total stock at selling prices',
               v['stock_selling_value'] == null
                   ? 'Incomplete'
@@ -1027,6 +1081,23 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
                       color: const Color(0xFFB42318),
                     ),
                     _metric(
+                      label: 'Creditor repayments (gross)',
+                      value: _money(summary['creditor_repayments']),
+                      icon: Icons.payments_outlined,
+                    ),
+                    _metric(
+                      label: 'Creditor payment reversals',
+                      value: _money(summary['creditor_payment_reversals']),
+                      icon: Icons.undo_outlined,
+                      color: const Color(0xFFB42318),
+                    ),
+                    _metric(
+                      label: 'Net creditor repayments',
+                      value: _money(summary['creditor_repayments_net']),
+                      icon: Icons.account_balance_wallet_outlined,
+                      color: const Color(0xFF067647),
+                    ),
+                    _metric(
                       label: 'Net profit',
                       value: profitComplete
                           ? _money(summary['net_profit'])
@@ -1049,6 +1120,7 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
             const SizedBox(height: 8),
             _liveCashExplanation(),
             const SizedBox(height: 12),
+            _transactionTimeIntegrityNotice(),
             _inventoryValuation(),
             if (!profitComplete)
               const Padding(

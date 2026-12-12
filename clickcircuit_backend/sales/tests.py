@@ -127,31 +127,86 @@ class CheckoutApiTests(TestCase):
         self.stock.refresh_from_db()
         self.assertEqual(self.stock.quantity, Decimal("3.000"))
 
-    def test_synced_offline_sale_keeps_original_business_date(self):
-        occurred_at = timezone.now() - timedelta(days=1)
+    def test_replayed_checkout_event_with_changed_details_is_rejected(self):
+        event_id = str(uuid.uuid4())
+        first_payload = self.checkout_payload(client_event_id=event_id)
+        first = self.client.post(
+            "/api/sales/checkout/", first_payload, format="json"
+        )
+        changed_payload = self.checkout_payload(
+            client_event_id=event_id,
+            items=[{"product_id": str(self.product.id), "quantity": "1.000"}],
+        )
+        replay = self.client.post(
+            "/api/sales/checkout/", changed_payload, format="json"
+        )
+
+        self.assertEqual(first.status_code, 201, first.data)
+        self.assertEqual(replay.status_code, 409, replay.data)
+        self.assertEqual(Sale.objects.count(), 1)
+        self.stock.refresh_from_db()
+        self.assertEqual(self.stock.quantity, Decimal("3.000"))
+
+    def test_business_reports_use_server_acceptance_not_claimed_device_date(self):
+        claimed_time = timezone.now() - timedelta(days=2)
         response = self.client.post(
             "/api/sales/checkout/",
             self.checkout_payload(
                 client_event_id=str(uuid.uuid4()),
-                client_created_at=occurred_at.isoformat(),
+                client_created_at=claimed_time.isoformat(),
             ),
             format="json",
         )
         self.assertEqual(response.status_code, 201, response.data)
 
-        business_day = timezone.localdate(occurred_at).isoformat()
-        report = self.client.get(
-            "/api/sales/business-report/",
-            {"start_date": business_day, "end_date": business_day},
+        sale = Sale.objects.get()
+        self.assertEqual(sale.occurred_at, claimed_time)
+        self.assertEqual(sale.client_created_at, claimed_time)
+        self.assertIsNotNone(sale.server_accepted_at)
+        self.assertEqual(
+            response.data["sale"]["created_at"],
+            sale.server_accepted_at,
         )
-        self.assertEqual(report.status_code, 200, report.data)
-        self.assertEqual(report.data["summary"]["transaction_count"], 1)
-        self.assertEqual(report.data["summary"]["total_sales"], "20.00")
+        self.assertEqual(
+            response.data["sale"]["occurred_at"],
+            claimed_time.isoformat().replace("+00:00", "Z"),
+        )
+        claimed_day = timezone.localdate(claimed_time).isoformat()
+        accepted_day = timezone.localdate(sale.server_accepted_at).isoformat()
+        accepted_report = self.client.get(
+            "/api/sales/business-report/",
+            {"start_date": accepted_day, "end_date": accepted_day},
+        )
+        self.assertEqual(accepted_report.status_code, 200, accepted_report.data)
+        self.assertEqual(accepted_report.data["summary"]["transaction_count"], 1)
+        self.assertEqual(accepted_report.data["summary"]["total_sales"], "20.00")
+        self.assertEqual(
+            accepted_report.data["transaction_time_integrity"]["status"],
+            "complete",
+        )
+        daily = self.client.get("/api/sales/daily-summary/")
+        self.assertEqual(daily.status_code, 200, daily.data)
+        self.assertEqual(daily.data["transaction_count"], 1)
+        claimed_report = self.client.get(
+            "/api/sales/business-report/",
+            {"start_date": claimed_day, "end_date": claimed_day},
+        )
+        self.assertEqual(claimed_report.status_code, 200, claimed_report.data)
+        self.assertEqual(claimed_report.data["summary"]["transaction_count"], 0)
+        record = self.client.get(
+            "/api/sales/records/",
+            {"start_date": accepted_day, "end_date": accepted_day},
+        )
+        self.assertEqual(record.status_code, 200, record.data)
+        self.assertIsNotNone(record.data["results"][0]["client_created_at"])
+        self.assertIsNotNone(record.data["results"][0]["server_accepted_at"])
 
     def test_replayed_credit_payment_event_is_applied_once(self):
         event_id = str(uuid.uuid4())
+        claimed_time = timezone.now() - timedelta(days=1)
         payload = {
             "client_event_id": event_id,
+            "client_created_at": claimed_time.isoformat(),
             "creditor_id": str(self.creditor.id),
             "branch_id": str(self.branch.id),
             "amount": "10.00",
@@ -161,6 +216,13 @@ class CheckoutApiTests(TestCase):
         first = self.client.post(
             "/api/creditors/payments/", payload, format="json"
         )
+        payment = CreditorPayment.objects.get(client_event_id=event_id)
+        self.assertEqual(payment.client_created_at, claimed_time)
+        self.assertEqual(payment.occurred_at, claimed_time)
+        self.assertIsNotNone(payment.server_accepted_at)
+        payload["client_created_at"] = (
+            timezone.now() + timedelta(days=365)
+        ).isoformat()
         second = self.client.post(
             "/api/creditors/payments/", payload, format="json"
         )
@@ -168,6 +230,15 @@ class CheckoutApiTests(TestCase):
         self.assertEqual(first.status_code, 201, first.data)
         self.assertEqual(second.status_code, 200, second.data)
         self.assertEqual(CreditorPayment.objects.count(), 1)
+        payment.refresh_from_db()
+        self.assertEqual(payment.client_created_at, claimed_time)
+        payload["amount"] = "12.00"
+        changed_replay = self.client.post(
+            "/api/creditors/payments/", payload, format="json"
+        )
+        self.assertEqual(changed_replay.status_code, 409, changed_replay.data)
+        payment.refresh_from_db()
+        self.assertEqual(payment.amount, Decimal("10.00"))
 
     def test_expense_entry_is_idempotent_and_reduces_net_not_gross_profit(self):
         checkout = self.client.post(
@@ -193,6 +264,12 @@ class CheckoutApiTests(TestCase):
         second = self.client.post("/api/sales/cash-outs/", payload, format="json")
         self.assertEqual(first.status_code, 201, first.data)
         self.assertEqual(second.status_code, 200, second.data)
+        self.assertEqual(CashOutEntry.objects.count(), 1)
+        changed_payload = {**payload, "amount": "4.00"}
+        changed_replay = self.client.post(
+            "/api/sales/cash-outs/", changed_payload, format="json"
+        )
+        self.assertEqual(changed_replay.status_code, 409, changed_replay.data)
         self.assertEqual(CashOutEntry.objects.count(), 1)
 
         day = timezone.localdate().isoformat()
@@ -296,9 +373,12 @@ class CheckoutApiTests(TestCase):
         self.assertEqual(response.status_code, 400)
 
     def test_credit_checkout_records_debt_once_and_deducts_stock(self):
+        claimed_time = timezone.now() - timedelta(hours=2)
         response = self.client.post(
             "/api/sales/checkout/",
             self.checkout_payload(
+                client_event_id=str(uuid.uuid4()),
+                client_created_at=claimed_time.isoformat(),
                 payment_method="credit",
                 amount_paid="0.00",
                 creditor_id=str(self.creditor.id),
@@ -309,14 +389,15 @@ class CheckoutApiTests(TestCase):
         sale = Sale.objects.get()
         self.stock.refresh_from_db()
         self.assertEqual(sale.payment_method, "credit")
+        self.assertEqual(sale.client_created_at, claimed_time)
+        self.assertIsNotNone(sale.server_accepted_at)
         self.assertEqual(self.stock.quantity, Decimal("3.000"))
-        self.assertEqual(
-            CreditTransaction.objects.filter(
-                creditor=self.creditor,
-                transaction_type=CreditTransaction.TransactionType.CREDIT_SALE,
-            ).count(),
-            1,
+        credit_sale = CreditTransaction.objects.get(
+            creditor=self.creditor,
+            transaction_type=CreditTransaction.TransactionType.CREDIT_SALE,
         )
+        self.assertEqual(credit_sale.client_created_at, claimed_time)
+        self.assertEqual(credit_sale.server_accepted_at, sale.server_accepted_at)
         self.assertEqual(self.creditor.outstanding_balance, Decimal("20.00"))
 
     def test_credit_limit_is_enforced_without_sale(self):

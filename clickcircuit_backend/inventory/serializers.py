@@ -201,6 +201,7 @@ class BranchStockSerializer(serializers.ModelSerializer):
 
 class StockReceiveSerializer(serializers.Serializer):
     client_event_id = serializers.UUIDField(required=False)
+    client_created_at = serializers.DateTimeField(required=False)
     branch_id = serializers.UUIDField()
     product_id = serializers.UUIDField()
     quantity = serializers.DecimalField(
@@ -315,6 +316,7 @@ class StockAdjustSerializer(serializers.Serializer):
     """Validate a shop owner's target quantity for a branch."""
 
     client_event_id = serializers.UUIDField(required=False)
+    client_created_at = serializers.DateTimeField(required=False)
     branch_id = serializers.UUIDField()
     product_id = serializers.UUIDField()
     quantity = serializers.DecimalField(

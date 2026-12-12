@@ -4,6 +4,7 @@ import '../services/app_error_handler.dart';
 import '../services/platform_admin_api.dart';
 import '../services/transaction_sync_service.dart';
 import '../utils/clickcircuit_formatters.dart';
+import 'product_stock_history_screen.dart';
 
 class ProductManagementScreen extends StatefulWidget {
   final String initialToken;
@@ -41,6 +42,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
   List<Map<String, dynamic>> _products = [];
   List<Map<String, dynamic>> _branches = [];
   List<Map<String, dynamic>> _branchStock = [];
+  final _productSearch = TextEditingController();
 
   @override
   void initState() {
@@ -48,6 +50,12 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
     _token = widget.initialToken;
     _loadProducts();
     _loadBranchesAndStock();
+  }
+
+  @override
+  void dispose() {
+    _productSearch.dispose();
+    super.dispose();
   }
 
   Future<void> _loadProducts() async {
@@ -639,6 +647,20 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
               children: [
                 const Spacer(),
                 TextButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => ProductStockHistoryScreen(
+                        token: _token,
+                        productId: product['id'].toString(),
+                        productName: name,
+                      ),
+                    ),
+                  ),
+                  icon: const Icon(Icons.history, size: 18),
+                  label: const Text('Stock history'),
+                ),
+                const SizedBox(width: 6),
+                TextButton.icon(
                   onPressed: _deactivating || _adjustingStock
                       ? null
                       : () => _showProductDialog(product: product),
@@ -700,6 +722,11 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
       );
     }
 
+    final search = _productSearch.text.trim().toLowerCase();
+    final matchingProducts = _products.where(
+      (product) =>
+          (product['name']?.toString() ?? '').toLowerCase().contains(search),
+    );
     return RefreshIndicator(
       onRefresh: () async {
         await _loadProducts();
@@ -838,6 +865,22 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
             ),
           ],
           const SizedBox(height: 18),
+          TextField(
+            controller: _productSearch,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: 'Search products by name',
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: search.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: 'Clear search',
+                      onPressed: () => setState(_productSearch.clear),
+                      icon: const Icon(Icons.clear),
+                    ),
+            ),
+          ),
+          const SizedBox(height: 12),
           if (_products.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 50),
@@ -862,8 +905,13 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
                 ],
               ),
             )
+          else if (matchingProducts.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(24),
+              child: Text('No products match your search.'),
+            )
           else
-            ..._products.map(_buildProductCard),
+            ...matchingProducts.map(_buildProductCard),
         ],
       ),
     );
@@ -1272,7 +1320,7 @@ class _ProductFormDialogState extends State<_ProductFormDialog> {
                     controller: _skuController,
                     decoration: const InputDecoration(
                       labelText: 'SKU *',
-                      hintText: 'e.g. CHG-001',
+                      hintText: 'e.g. ITEM-001',
                       border: OutlineInputBorder(),
                     ),
                     maxLength: 100,
@@ -1289,7 +1337,7 @@ class _ProductFormDialogState extends State<_ProductFormDialog> {
                     controller: _nameController,
                     decoration: const InputDecoration(
                       labelText: 'Product name *',
-                      hintText: 'e.g. USB-C charger',
+                      hintText: 'e.g. Rice, T-shirt or soap',
                       border: OutlineInputBorder(),
                     ),
                     maxLength: 200,
@@ -1314,7 +1362,7 @@ class _ProductFormDialogState extends State<_ProductFormDialog> {
                     controller: _categoryController,
                     decoration: const InputDecoration(
                       labelText: 'Category (optional)',
-                      hintText: 'e.g. Chargers',
+                      hintText: 'e.g. Groceries or clothing',
                       border: OutlineInputBorder(),
                     ),
                     maxLength: 100,

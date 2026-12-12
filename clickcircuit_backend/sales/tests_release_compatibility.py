@@ -193,16 +193,57 @@ class LegacyClientCompatibilityTests(TestCase):
         self.assertEqual(response.data["stock_selling_value"], "180.00")
         self.assertEqual(response.data["stock_gross_profit"], "126.00")
         self.assertEqual(response.data["creditor_net_balance"], "9.00")
-        self.assertEqual(response.data["business_value"], "84.00")
+        self.assertEqual(response.data["business_value"], "63.00")
+        report = self.client.get("/api/sales/business-report/")
+        self.assertEqual(report.status_code, 200, report.data)
+        valuation = report.data["inventory_valuation"]
+        for field in ("stock_cost_value", "creditor_net_balance", "business_value"):
+            self.assertEqual(valuation[field], response.data[field])
+        branch_summary = self.client.get(
+            "/api/sales/daily-summary/", {"branch_id": str(self.branch.id)},
+        )
+        self.assertEqual(branch_summary.status_code, 200, branch_summary.data)
+        self.assertEqual(
+            branch_summary.data["business_value"], response.data["business_value"],
+        )
+        self.assertEqual(branch_summary.data["stock_cost_value"], "54.00")
         self.stock.quantity = Decimal("1")
         self.stock.save(update_fields=["quantity"])
-        self.assertEqual(self.client.get("/api/sales/daily-summary/").data["business_value"], "33.00")
+        self.assertEqual(self.client.get("/api/sales/daily-summary/").data["business_value"], "12.00")
         self.product.cost_price = None
         self.product.save(update_fields=["cost_price"])
         incomplete = self.client.get("/api/sales/daily-summary/").data
         self.assertIsNone(incomplete["stock_cost_value"])
         self.assertIsNone(incomplete["business_value"])
         self.assertEqual(incomplete["stock_selling_value"], "10.00")
+        self.assertIsNone(self.client.get("/api/sales/business-report/").data["inventory_valuation"]["business_value"])
+
+    def test_valuation_includes_owned_inactive_stock_and_excludes_other_shops(self):
+        self.product.active = False
+        self.product.save(update_fields=["active"])
+        self.other_branch.status = Branch.Status.SUSPENDED
+        self.other_branch.save(update_fields=["status"])
+        other_owner = User.objects.create_user(
+            username="valuation_other_owner", password="test-password", role="shopowner",
+        )
+        other_shop = Shop.objects.create(
+            code="valuation-other", name="Other", owner=other_owner,
+        )
+        other_branch = Branch.objects.create(shop=other_shop, code="main", name="Main")
+        other_product = Product.objects.create(
+            shop=other_shop, sku="OTHER", name="Other", cost_price=Decimal("100"),
+            standard_price=Decimal("120"),
+        )
+        BranchStock.objects.create(branch=other_branch, product=other_product, quantity=10)
+        summary = self.client.get("/api/sales/daily-summary/")
+        branch_summary = self.client.get(
+            "/api/sales/daily-summary/", {"branch_id": str(self.branch.id)},
+        )
+        report = self.client.get("/api/sales/business-report/")
+        self.assertEqual(summary.data["stock_cost_value"], "180.00")
+        self.assertEqual(summary.data["business_value"], "180.00")
+        self.assertEqual(branch_summary.data["business_value"], "180.00")
+        self.assertEqual(report.data["inventory_valuation"]["stock_cost_value"], "180.00")
 
     def test_manager_cash_accounts_are_branch_scoped_and_do_not_expose_cost_values(self):
         BranchStaffAssignment.objects.create(user=self.manager, branch=self.branch)

@@ -3,7 +3,10 @@ from django.urls import path
 from .branch_licensing_views import OwnerBranchExpansionView, AdminBranchExpansionView, AdminBranchAllowanceView
 from .receipt_settings_views import BranchReceiptSettingsView
 
-from .deletion_views import PlatformAdminShopArchiveView
+from .deletion_views import (
+    PlatformAdminShopArchiveView,
+    PlatformAdminShopPermanentDeleteView,
+)
 
 from .transfer_views import (
     BranchTransferRequestListCreateView,
@@ -23,7 +26,14 @@ from .views import (
     ShopSyncSettingsView,
     ShopRegistrationView,
     ShopStatusView,
+    PlatformAdminDashboardSummaryView,
 )
+from .lifecycle_views import (
+    AdminClosureDecisionView,
+    AdminClosureRequestsView,
+    OwnerClosureRequestView,
+)
+from .reset_views import OwnerShopResetView
 
 urlpatterns = [
     path("owners/branch-expansion-requests/", OwnerBranchExpansionView.as_view(), name="owner-branch-expansion"),
@@ -34,6 +44,11 @@ urlpatterns = [
     path("register/", ShopRegistrationView.as_view(), name="shop-register"),
     path("owners/", ShopOwnerListView.as_view(), name="shop-owner-list"),
     path(
+        "admin/dashboard-summary/",
+        PlatformAdminDashboardSummaryView.as_view(),
+        name="platform-admin-dashboard-summary",
+    ),
+    path(
         "owners/dashboard/",
         ShopOwnerDashboardView.as_view(),
         name="shop-owner-dashboard",
@@ -42,6 +57,31 @@ urlpatterns = [
         "owners/sync-settings/",
         ShopSyncSettingsView.as_view(),
         name="shop-sync-settings",
+    ),
+    path(
+        "owners/closure-request/",
+        OwnerClosureRequestView.as_view(),
+        name="owner-shop-closure-request",
+    ),
+    path(
+        "owners/reset/",
+        OwnerShopResetView.as_view(),
+        name="owner-shop-reset",
+    ),
+    path(
+        "admin/closure-requests/",
+        AdminClosureRequestsView.as_view(),
+        name="admin-shop-closure-requests",
+    ),
+    path(
+        "admin/closure-requests/<uuid:request_id>/decision/",
+        AdminClosureDecisionView.as_view(),
+        name="admin-shop-closure-decision",
+    ),
+    path(
+        "admin/closure-requests/<uuid:request_id>/permanent-delete/",
+        PlatformAdminShopPermanentDeleteView.as_view(),
+        name="admin-shop-permanent-delete",
     ),
     path(
         "owners/branches/",

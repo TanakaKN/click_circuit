@@ -54,6 +54,8 @@ class Sale(models.Model):
         max_length=20, choices=Status.choices, default=Status.COMPLETED
     )
     occurred_at = models.DateTimeField(default=timezone.now, db_index=True)
+    client_created_at = models.DateTimeField(null=True, blank=True)
+    server_accepted_at = models.DateTimeField(null=True, blank=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -157,6 +159,8 @@ class CashOutEntry(models.Model):
         related_name="recorded_cash_out_entries",
     )
     occurred_at = models.DateTimeField(default=timezone.now, db_index=True)
+    client_created_at = models.DateTimeField(null=True, blank=True)
+    server_accepted_at = models.DateTimeField(null=True, blank=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

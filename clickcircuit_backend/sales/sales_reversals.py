@@ -21,6 +21,12 @@ from accounts.sqlite_transactions import retry_sqlite_transaction
 from creditors.models import Creditor, CreditTransaction
 from inventory.models import BranchStock, StockMovement
 from shops.models import Shop
+from shops.operating_hours import (
+    transaction_timestamps,
+    transaction_time_integrity,
+    transaction_time_source,
+    with_trusted_transaction_time,
+)
 
 from .cash_book_models import CashAdjustment, CashCount
 from .models import Sale
@@ -75,7 +81,23 @@ def serialize_sale(sale):
         'branch_id': str(sale.branch_id),
         'branch_name': sale.branch.name,
         'cashier': sale.cashier.username,
+        'created_at': sale._trusted_transaction_at.isoformat(),
         'occurred_at': sale.occurred_at.isoformat(),
+        'client_created_at': (
+            sale.client_created_at.isoformat()
+            if sale.client_created_at else None
+        ),
+        'server_accepted_at': (
+            sale.server_accepted_at.isoformat()
+            if sale.server_accepted_at else None
+        ),
+        'timestamp_source': transaction_time_source(
+            sale.client_created_at,
+            sale.server_accepted_at,
+            sale.created_at
+            if sale.server_accepted_at is None
+            else None,
+        ),
         'payment_method': sale.payment_method,
         'status': 'reversed' if reversal is not None else sale.status,
         'total': money(sale.total),
@@ -124,9 +146,9 @@ class SalesRecordsView(APIView):
         if page < 1 or page > 100000:
             raise serializers.ValidationError({'page': 'Invalid page.'})
         page_size = 50
-        sales = Sale.objects.filter(
-            shop=shop, occurred_at__date__range=(start, end),
-        )
+        sales = with_trusted_transaction_time(
+            Sale.objects.filter(shop=shop)
+        ).filter(_trusted_transaction_at__date__range=(start, end))
         if branch_id:
             sales = sales.filter(branch_id=branch_id)
         if method:
@@ -141,11 +163,12 @@ class SalesRecordsView(APIView):
         rows = (
             sales.select_related('branch', 'cashier', 'creditor', 'reversal__reversed_by')
             .prefetch_related('items')
-            .order_by('-occurred_at', '-pk')[(page - 1) * page_size:page * page_size]
+            .order_by('-_trusted_transaction_at', '-pk')[(page - 1) * page_size:page * page_size]
         )
         return Response({
             'start_date': start.isoformat(), 'end_date': end.isoformat(),
             'count': total, 'page': page, 'page_size': page_size,
+            'transaction_time_integrity': transaction_time_integrity(sales),
             'results': [serialize_sale(sale) for sale in rows],
         })
 
@@ -175,6 +198,14 @@ class SaleReverseView(APIView):
             )
             if sale is None:
                 return Response({'detail': 'Sale not found in your shop.'}, status=404)
+            accepted_at = transaction_timestamps(
+                request.user,
+                branch=(
+                    sale.branch
+                    if sale.payment_method == Sale.PaymentMethod.CASH
+                    else None
+                ),
+            )["server_accepted_at"]
             if SaleReversal.objects.filter(sale=sale).exists() or sale.status == 'reversed':
                 return Response({'detail': 'This sale has already been reversed.'}, status=409)
             if sale.status != Sale.Status.COMPLETED:
@@ -221,7 +252,7 @@ class SaleReverseView(APIView):
                     }, status=409)
                 stock_by_product[pid] = stock
 
-            reversed_at = timezone.now()
+            reversed_at = accepted_at
             reversal = SaleReversal.objects.create(
                 sale=sale, reason=data['reason'], reversed_by=request.user,
                 cash_refund=sale.total if sale.payment_method == Sale.PaymentMethod.CASH else Decimal('0'),
@@ -243,6 +274,7 @@ class SaleReverseView(APIView):
                     reference=sale.receipt_number,
                     notes=f'[SALE_REVERSAL] Stock reversed. {sale.receipt_number}. {data["reason"][:120]}',
                     performed_by=request.user,
+                    server_accepted_at=accepted_at,
                 )
                 changes.append({
                     'product_id': str(item.product_id),
@@ -259,14 +291,26 @@ class SaleReverseView(APIView):
                     reference=sale.receipt_number,
                     description=f'Sale reversal {sale.receipt_number}: {data["reason"][:150]}',
                     recorded_by=request.user,
+                    server_accepted_at=accepted_at,
                 )
             elif sale.payment_method == Sale.PaymentMethod.CASH:
                 # If a cash count was recorded *after* the original sale, the
                 # sale proceeds were included in that physical count. Refunds
                 # after that count must be posted as a new cash OUT movement.
-                last_count = (CashCount.objects.filter(branch=sale.branch)
-                              .order_by('-occurred_at', '-id').first())
-                if last_count is not None and sale.occurred_at <= last_count.occurred_at:
+                last_count = (
+                    with_trusted_transaction_time(
+                        CashCount.objects.filter(branch=sale.branch),
+                        legacy_server_time_field='occurred_at',
+                    )
+                    .filter(_trusted_transaction_at__isnull=False)
+                    .order_by('-_trusted_transaction_at', '-id')
+                    .first()
+                )
+                sale_accepted_at = sale.server_accepted_at or sale.created_at
+                if (
+                    last_count is not None
+                    and sale_accepted_at <= last_count._trusted_transaction_at
+                ):
                     CashAdjustment.objects.create(
                         branch=sale.branch,
                         direction=CashAdjustment.Direction.OUT,
@@ -274,6 +318,7 @@ class SaleReverseView(APIView):
                         reason=f'Cash refund, reversed sale {sale.receipt_number}',
                         recorded_by=request.user,
                         occurred_at=reversed_at,
+                        server_accepted_at=accepted_at,
                     )
                 # Otherwise the original post-count sale is excluded by
                 # status=reversed, which nets the cash refund to zero.

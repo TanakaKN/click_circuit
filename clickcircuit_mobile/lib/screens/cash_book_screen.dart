@@ -442,7 +442,17 @@ class _CashBookScreenState extends State<CashBookScreen> {
                     for (final item in counts.whereType<Map>())
                       ListTile(
                         title: Text(_money(item['amount'])),
-                        subtitle: Text(item['occurred_at']?.toString() ?? ''),
+                        subtitle: Text(
+                          [
+                            if (item['client_created_at'] != null)
+                              'Device time (unverified): ${item['client_created_at']}',
+                            if (item['server_accepted_at'] != null)
+                              'Accepted by server: ${item['server_accepted_at']}',
+                            if (item['client_created_at'] == null &&
+                                item['server_accepted_at'] == null)
+                              'Legacy recorded time (source unknown): ${item['occurred_at'] ?? ''}',
+                          ].join('\n'),
+                        ),
                       ),
                     const SizedBox(height: 12),
                   ],
@@ -462,7 +472,18 @@ class _CashBookScreenState extends State<CashBookScreen> {
                           '${item['direction'] == 'cash_in' ? 'Cash in' : 'Cash out'}  '
                           '${_money(item['amount'])}',
                         ),
-                        subtitle: Text(item['reason']?.toString() ?? ''),
+                        subtitle: Text(
+                          [
+                            item['reason']?.toString() ?? '',
+                            if (item['client_created_at'] != null)
+                              'Device time (unverified): ${item['client_created_at']}',
+                            if (item['server_accepted_at'] != null)
+                              'Accepted by server: ${item['server_accepted_at']}',
+                            if (item['client_created_at'] == null &&
+                                item['server_accepted_at'] == null)
+                              'Legacy recorded time (source unknown): ${item['occurred_at'] ?? ''}',
+                          ].where((line) => line.isNotEmpty).join('\n'),
+                        ),
                       ),
                   ],
                 ],

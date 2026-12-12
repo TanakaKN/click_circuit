@@ -210,7 +210,52 @@ class OfflineStore {
 
   static Future<void> saveEvent(OfflineEvent event) async {
     final isar = await database;
-    await isar.writeTxn(() => isar.offlineEvents.put(event));
+    await isar.writeTxn(() async {
+      final existing = await isar.offlineEvents
+          .where()
+          .eventIdEqualTo(event.eventId)
+          .findFirst();
+      if (existing != null) {
+        if (!hasSameOperationDetails(existing, event)) {
+          throw StateError(
+            'This offline event ID is already queued for different transaction details.',
+          );
+        }
+        return;
+      }
+      await isar.offlineEvents.put(event);
+    });
+  }
+
+  static bool hasSameOperationDetails(
+    OfflineEvent existing,
+    OfflineEvent incoming,
+  ) {
+    return existing.eventType == incoming.eventType &&
+        existing.actorUsername == incoming.actorUsername &&
+        _operationPayload(existing.payloadJson) ==
+            _operationPayload(incoming.payloadJson);
+  }
+
+  static String _operationPayload(String payloadJson) {
+    final decoded = jsonDecode(payloadJson);
+    if (decoded is! Map) {
+      throw const FormatException('Invalid queued event payload.');
+    }
+    final payload = Map<String, dynamic>.from(decoded)
+      ..remove('client_created_at');
+    return jsonEncode(_canonicalize(payload));
+  }
+
+  static Object? _canonicalize(Object? value) {
+    if (value is Map) {
+      final keys = value.keys.map((key) => key.toString()).toList()..sort();
+      return {for (final key in keys) key: _canonicalize(value[key])};
+    }
+    if (value is List) {
+      return value.map(_canonicalize).toList();
+    }
+    return value;
   }
 
   static Future<List<OfflineEvent>> pendingEvents() async {
@@ -236,6 +281,15 @@ class OfflineStore {
     final isar = await database;
     event.attempts++;
     event.lastError = ClickCircuitErrorHandler.message(error);
+    await isar.writeTxn(() => isar.offlineEvents.put(event));
+  }
+
+  static Future<void> markEventDeferred(
+    OfflineEvent event,
+    String message,
+  ) async {
+    final isar = await database;
+    event.lastError = message;
     await isar.writeTxn(() => isar.offlineEvents.put(event));
   }
 }

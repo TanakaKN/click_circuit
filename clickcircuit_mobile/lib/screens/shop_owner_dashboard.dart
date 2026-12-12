@@ -61,7 +61,19 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
   String _syncInterval = 'instant';
   bool _syncSettingsSaving = false;
   bool _syncNowBusy = false;
+  bool _operatingHoursSaving = false;
+  bool _closureActionBusy = false;
+  bool _shopResetBusy = false;
+  String? _shopResetRequestId;
   int _pendingSyncCount = 0;
+  bool _operatingHoursEnabled = false;
+  String _openingTime = '08:00';
+  String _closingTime = '18:00';
+  String _businessTimezone = 'UTC';
+  Set<int> _operatingDays = {0, 1, 2, 3, 4};
+  Map<String, dynamic>? _closureRequest;
+  final TextEditingController _closureReasonController =
+      TextEditingController();
   Timer? _financialRefreshTimer;
   bool _financialRefreshInProgress = false;
 
@@ -75,6 +87,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
     super.initState();
     _token = widget.initialToken;
     _loadDashboard();
+    _loadClosureRequest();
     _financialRefreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted && ModalRoute.of(context)?.isCurrent == true) {
         _loadTodaySales();
@@ -85,6 +98,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
   @override
   void dispose() {
     _financialRefreshTimer?.cancel();
+    _closureReasonController.dispose();
     super.dispose();
   }
 
@@ -156,7 +170,21 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
       final result = await PlatformAdminApi.getSyncSettings(token: _token);
       final interval = result['sync_interval']?.toString() ?? 'instant';
       if (!mounted) return;
-      setState(() => _syncInterval = interval);
+      final days = result['operating_days'];
+      setState(() {
+        _syncInterval = interval;
+        _operatingHoursEnabled = result['operating_hours_enabled'] == true;
+        _openingTime = result['opening_time']?.toString() ?? '08:00';
+        _closingTime = result['closing_time']?.toString() ?? '18:00';
+        _businessTimezone = result['business_timezone']?.toString() ?? 'UTC';
+        if (days is List) {
+          _operatingDays = days
+              .whereType<num>()
+              .map((day) => day.toInt())
+              .where((day) => day >= 0 && day <= 6)
+              .toSet();
+        }
+      });
       await TransactionSyncService.configure(token: _token, interval: interval);
       _refreshPendingSyncCount();
     } catch (_) {
@@ -165,6 +193,224 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
       setState(() => _syncInterval = interval);
       await TransactionSyncService.configure(token: _token, interval: interval);
       _refreshPendingSyncCount();
+    }
+  }
+
+  Future<void> _chooseOperatingTime({required bool opening}) async {
+    final parts = (opening ? _openingTime : _closingTime).split(':');
+    final initial = TimeOfDay(
+      hour: int.tryParse(parts.first) ?? (opening ? 8 : 18),
+      minute: parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0,
+    );
+    final selected = await showTimePicker(
+      context: context,
+      initialTime: initial,
+    );
+    if (selected == null || !mounted) return;
+    final value =
+        '${selected.hour.toString().padLeft(2, '0')}:'
+        '${selected.minute.toString().padLeft(2, '0')}';
+    setState(() {
+      if (opening) {
+        _openingTime = value;
+      } else {
+        _closingTime = value;
+      }
+    });
+  }
+
+  Future<void> _saveOperatingHours() async {
+    setState(() => _operatingHoursSaving = true);
+    try {
+      final result = await PlatformAdminApi.updateOperatingHours(
+        token: _token,
+        enabled: _operatingHoursEnabled,
+        openingTime: _openingTime,
+        closingTime: _closingTime,
+        operatingDays: _operatingDays.toList()..sort(),
+        businessTimezone: _businessTimezone.trim(),
+      );
+      if (!mounted) return;
+      setState(() {
+        _operatingHoursEnabled = result['operating_hours_enabled'] == true;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Operating hours saved for all branches.'),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(ClickCircuitErrorHandler.message(error))),
+      );
+    } finally {
+      if (mounted) setState(() => _operatingHoursSaving = false);
+    }
+  }
+
+  Future<void> _loadClosureRequest() async {
+    try {
+      final result = await PlatformAdminApi.getOwnerClosureRequest(
+        token: _token,
+      );
+      final request = result['request'];
+      if (!mounted) return;
+      setState(() {
+        _closureRequest = request is Map
+            ? Map<String, dynamic>.from(request)
+            : null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(ClickCircuitErrorHandler.message(error))),
+      );
+    }
+  }
+
+  Future<void> _submitClosureRequest() async {
+    final reason = _closureReasonController.text.trim();
+    if (reason.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter a reason for closing the shop.')),
+      );
+      return;
+    }
+    setState(() => _closureActionBusy = true);
+    try {
+      final result = await PlatformAdminApi.createOwnerClosureRequest(
+        token: _token,
+        reason: reason,
+      );
+      if (!mounted) return;
+      setState(() => _closureRequest = result);
+      _closureReasonController.clear();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(ClickCircuitErrorHandler.message(error))),
+      );
+    } finally {
+      if (mounted) setState(() => _closureActionBusy = false);
+    }
+  }
+
+  Future<void> _cancelClosureRequest() async {
+    setState(() => _closureActionBusy = true);
+    try {
+      final result = await PlatformAdminApi.cancelOwnerClosureRequest(
+        token: _token,
+      );
+      if (!mounted) return;
+      setState(() => _closureRequest = result);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(ClickCircuitErrorHandler.message(error))),
+      );
+    } finally {
+      if (mounted) setState(() => _closureActionBusy = false);
+    }
+  }
+
+  Future<void> _confirmShopReset() async {
+    final shop = _shops.isNotEmpty ? _shops.first : null;
+    final shopCode = shop?['code']?.toString();
+    if (shopCode == null || shopCode.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('The registered shop could not be found.'),
+        ),
+      );
+      return;
+    }
+
+    final passwordController = TextEditingController();
+    final confirmationController = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Reset shop data?'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'This permanently deletes shop users, products, stock, '
+                'sales, creditor transactions, cashbook records, transfers, '
+                'and other operational data. The shop registration, branches, '
+                'owner account, and reset audit record will be preserved.',
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: passwordController,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'Confirm your password',
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: confirmationController,
+                decoration: InputDecoration(
+                  labelText: 'Type RESET $shopCode to confirm',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            child: const Text('Reset shop'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) {
+      passwordController.dispose();
+      confirmationController.dispose();
+      return;
+    }
+
+    setState(() => _shopResetBusy = true);
+    try {
+      final requestId = _shopResetRequestId ??=
+          TransactionSyncService.newEventId();
+      await PlatformAdminApi.resetShopOperationalData(
+        token: _token,
+        currentPassword: passwordController.text,
+        confirmation: confirmationController.text,
+        requestId: requestId,
+      );
+      _shopResetRequestId = null;
+      if (!mounted) return;
+      setState(() {
+        _staff = [];
+        _staffLoading = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Shop operational data was reset successfully.'),
+        ),
+      );
+      await _loadDashboard();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(ClickCircuitErrorHandler.message(error))),
+      );
+    } finally {
+      passwordController.dispose();
+      confirmationController.dispose();
+      if (mounted) setState(() => _shopResetBusy = false);
     }
   }
 
@@ -821,7 +1067,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'Your current ClickCircuit branch allowance has been reached. '
+                'Your current DewlitePOS branch allowance has been reached. '
                 'To open another location, request additional branches from '
                 'the Platform Administrator.',
                 style: TextStyle(height: 1.45),
@@ -1424,45 +1670,15 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
     return ClickCircuitFormatters.money((totalCents - cashCents) / 100);
   }
 
-  // Do not use cash_balance_change for available cash: it only measures
-  // today's reported movements. A true cash-on-hand balance must be supplied
-  // by the server after accounting for opening balances and all cash entries.
-  String _cashAvailableNowDisplay() {
-    if (_todaySalesLoading) return 'Loading';
-    if (_todaySalesError == 'Showing saved daily totals') return 'Offline';
-    final summary = _todaySales;
-    if (summary == null) return 'Unavailable';
-    final cents = _salesAmountInCents(summary['cash_available_now']);
-    if (cents == null) return 'Not tracked';
-    return ClickCircuitFormatters.money(cents / 100);
-  }
-
-  String _cashAvailableNowExplanation() {
-    if (_todaySalesLoading) return 'Loading financial figures';
-    if (_todaySalesError == 'Showing saved daily totals') {
-      return 'Connect to refresh current cash';
-    }
-    if (_todaySales == null) return 'Unable to load financial summary';
-    if (_salesAmountInCents(_todaySales?['cash_available_now']) == null) {
-      return 'Tap to count cash in each branch';
-    }
-    return 'Server-tracked; excludes unsynced cash. Tap to reconcile';
-  }
-
-  String _reportedCashMovementToday() {
-    if (_todaySalesLoading) return 'Loading';
-    if (_todaySales == null) return 'Unavailable';
-    final cents = _salesAmountInCents(_todaySales?['cash_balance_change']);
-    if (cents == null) return 'Unavailable';
-    return ClickCircuitFormatters.money(cents / 100);
-  }
-
-  String _businessValueDisplay() {
+  String _businessValueDisplay([String field = 'business_value']) {
     if (_todaySalesLoading) return 'Loading';
     if (_todaySalesError == 'Showing saved daily totals') return 'Offline';
     if (_todaySales == null) return 'Unavailable';
-    if (_todaySales?['stock_cost_complete'] == false) return 'Incomplete';
-    final cents = _salesAmountInCents(_todaySales?['business_value']);
+    if (field != 'creditor_net_balance' &&
+        _todaySales?['stock_cost_complete'] == false) {
+      return 'Incomplete';
+    }
+    final cents = _salesAmountInCents(_todaySales?[field]);
     return cents == null
         ? 'Unavailable'
         : ClickCircuitFormatters.money(cents / 100);
@@ -1533,15 +1749,17 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                 _buildFinancialMetric(
                   width: cardWidth,
                   icon: Icons.account_balance_wallet_rounded,
-                  title: 'Creditor repayments today',
+                  title: 'Net creditor repayments today',
                   color: primaryBlue,
                   value: _todayRepayments == null
                       ? (_repaymentsError == null ? 'Loading' : 'Unavailable')
                       : ClickCircuitFormatters.money(
-                          _todayRepayments?['total_repayments'],
+                          _todayRepayments?['net_repayments'] ??
+                              _todayRepayments?['total_repayments'],
                         ),
                   footer: _repaymentsError == null
-                      ? '${_todayRepayments?['payment_count'] ?? 0} payments received'
+                      ? '${_todayRepayments?['payment_count'] ?? 0} payments · '
+                            '${ClickCircuitFormatters.money(_todayRepayments?['total_reversals'] ?? 0)} reversed'
                       : 'Could not load repayments',
                 ),
                 _buildFinancialMetric(
@@ -1582,21 +1800,19 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                 ),
                 _buildFinancialMetric(
                   width: cardWidth,
-                  icon: Icons.account_balance_wallet_outlined,
-                  title: 'Cash Available Now',
+                  icon: Icons.inventory_2_outlined,
+                  title: 'Stock value at cost',
                   color: primaryBlue,
-                  value: _cashAvailableNowDisplay(),
-                  footer: _cashAvailableNowExplanation(),
-                  onTap: _openOwnerCashBook,
+                  value: _businessValueDisplay('stock_cost_value'),
+                  footer: 'Current stock owned by this shop',
                 ),
                 _buildFinancialMetric(
                   width: cardWidth,
-                  icon: Icons.calculate_outlined,
-                  title: "Today's reported cash movement",
+                  icon: Icons.people_outline,
+                  title: 'Net customer balances',
                   color: primaryBlue,
-                  value: _reportedCashMovementToday(),
-                  footer:
-                      'Cash sales + cash repayments - expenses - drawings + manual cash adjustments',
+                  value: _businessValueDisplay('creditor_net_balance'),
+                  footer: 'Outstanding credit less customer overpayments',
                 ),
                 _buildFinancialMetric(
                   width: cardWidth,
@@ -1606,7 +1822,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                   value: _businessValueDisplay(),
                   footer: _todaySales?['stock_cost_complete'] == false
                       ? 'Add missing stock cost prices'
-                      : 'Stock at cost + today’s cash + customer balances − expenses and drawings',
+                      : 'Stock at cost + net customer balances',
                 ),
               ],
             );
@@ -1963,6 +2179,35 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                   width: width,
                   height: 165,
                   child: _buildFeatureCard(
+                    icon: Icons.account_balance_wallet_outlined,
+                    title: 'Cash Book',
+                    description: 'Review and reconcile branch cash.',
+                    color: primaryBlue,
+                    onTap: _openOwnerCashBook,
+                  ),
+                ),
+                SizedBox(
+                  width: width,
+                  height: 165,
+                  child: _buildFeatureCard(
+                    icon: Icons.category_outlined,
+                    title: 'Cash-out categories',
+                    description: 'Manage expense and drawing categories.',
+                    color: const Color(0xFF64748B),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => CashOutScreen(
+                          token: _token,
+                          manageCategoriesOnly: true,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: width,
+                  height: 165,
+                  child: _buildFeatureCard(
                     icon: Icons.settings_outlined,
                     title: 'Account & Settings',
                     description: 'Account security and sign-out options.',
@@ -2153,7 +2398,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
           currentlyActive ? 'Deactivate staff?' : 'Reactivate staff?',
         ),
         content: Text(
-          '${staff['username'] ?? 'This staff member'} will ${currentlyActive ? 'lose access to' : 'regain access to'} ClickCircuit.',
+          '${staff['username'] ?? 'This staff member'} will ${currentlyActive ? 'lose access to' : 'regain access to'} DewlitePOS.',
         ),
         actions: [
           TextButton(
@@ -2402,15 +2647,16 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                     if (action == 'branch') _reassignStaffBranch(staff);
                   },
                   itemBuilder: (context) => [
-                    if (staff['role'] == 'teller')
+                    if (active && staff['role'] == 'teller')
                       const PopupMenuItem(
                         value: 'branch',
                         child: Text('Change branch'),
                       ),
-                    const PopupMenuItem(
-                      value: 'reset',
-                      child: Text('Reset password'),
-                    ),
+                    if (active)
+                      const PopupMenuItem(
+                        value: 'reset',
+                        child: Text('Reset password'),
+                      ),
                     PopupMenuItem(
                       value: 'status',
                       child: Text(active ? 'Deactivate' : 'Reactivate'),
@@ -2541,6 +2787,180 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                     ),
                   ),
                 ),
+                const SizedBox(height: 24),
+                const Text(
+                  'Operating hours (all branches)',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Restrict staff access to these hours'),
+                  value: _operatingHoursEnabled,
+                  onChanged: _operatingHoursSaving
+                      ? null
+                      : (enabled) =>
+                            setState(() => _operatingHoursEnabled = enabled),
+                ),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _operatingHoursSaving
+                          ? null
+                          : () => _chooseOperatingTime(opening: true),
+                      icon: const Icon(Icons.login),
+                      label: Text('Opens $_openingTime'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _operatingHoursSaving
+                          ? null
+                          : () => _chooseOperatingTime(opening: false),
+                      icon: const Icon(Icons.logout),
+                      label: Text('Closes $_closingTime'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 4,
+                  children: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+                      .asMap()
+                      .entries
+                      .map((entry) {
+                        final day = entry.key;
+                        return ChoiceChip(
+                          label: Text(entry.value),
+                          selected: _operatingDays.contains(day),
+                          onSelected: _operatingHoursSaving
+                              ? null
+                              : (selected) {
+                                  setState(() {
+                                    if (selected) {
+                                      _operatingDays.add(day);
+                                    } else {
+                                      _operatingDays.remove(day);
+                                    }
+                                  });
+                                },
+                        );
+                      })
+                      .toList(),
+                ),
+                const SizedBox(height: 8),
+                TextFormField(
+                  key: ValueKey(_businessTimezone),
+                  initialValue: _businessTimezone,
+                  decoration: const InputDecoration(
+                    labelText: 'Business timezone (IANA)',
+                    hintText: 'Africa/Nairobi',
+                  ),
+                  onChanged: (value) => _businessTimezone = value,
+                ),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: FilledButton.icon(
+                    onPressed: _operatingHoursSaving
+                        ? null
+                        : _saveOperatingHours,
+                    icon: _operatingHoursSaving
+                        ? const SizedBox.square(
+                            dimension: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.save_outlined),
+                    label: const Text('Save operating hours'),
+                  ),
+                ),
+                const Divider(height: 32),
+                const Text(
+                  'Shop closure request',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'If approved, all shop and staff access will be disabled.',
+                  style: TextStyle(color: Colors.grey.shade700),
+                ),
+                if (_closureRequest?['status'] == 'pending') ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    'Request pending: ${_closureRequest?['reason'] ?? ''}',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: _closureActionBusy
+                          ? null
+                          : _cancelClosureRequest,
+                      icon: const Icon(Icons.cancel_outlined),
+                      label: const Text('Cancel pending request'),
+                    ),
+                  ),
+                ] else ...[
+                  if (_closureRequest?['status'] != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        'Latest request status: ${_closureRequest!['status']}',
+                      ),
+                    ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _closureReasonController,
+                    minLines: 2,
+                    maxLines: 4,
+                    decoration: const InputDecoration(
+                      labelText: 'Closure reason',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: FilledButton.icon(
+                      onPressed: _closureActionBusy
+                          ? null
+                          : _submitClosureRequest,
+                      icon: _closureActionBusy
+                          ? const SizedBox.square(
+                              dimension: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.store_mall_directory_outlined),
+                      label: const Text('Submit closure request'),
+                    ),
+                  ),
+                ],
+                const Divider(height: 32),
+                const Text(
+                  'Shop reset',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Permanently remove operational records while preserving '
+                  'your shop registration, branches, and owner account.',
+                  style: TextStyle(color: Colors.red.shade700),
+                ),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: FilledButton.icon(
+                    onPressed: _shopResetBusy ? null : _confirmShopReset,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.red.shade700,
+                    ),
+                    icon: _shopResetBusy
+                        ? const SizedBox.square(
+                            dimension: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.delete_sweep_outlined),
+                    label: const Text('Reset operational data'),
+                  ),
+                ),
                 const SizedBox(height: 14),
                 Wrap(
                   spacing: 10,
@@ -2564,18 +2984,6 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                       ),
                       icon: const Icon(Icons.print_outlined),
                       label: const Text('Bluetooth printer'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => CashOutScreen(
-                            token: _token,
-                            manageCategoriesOnly: true,
-                          ),
-                        ),
-                      ),
-                      icon: const Icon(Icons.category_outlined),
-                      label: const Text('Cash-out categories'),
                     ),
                     FilledButton.icon(
                       onPressed: _confirmSignOut,

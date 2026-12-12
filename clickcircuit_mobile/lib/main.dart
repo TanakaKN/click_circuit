@@ -16,10 +16,10 @@ void syncTaskDispatcher() {
     try {
       WidgetsFlutterBinding.ensureInitialized();
       DartPluginRegistrant.ensureInitialized();
-      await TransactionSyncService.syncPending();
+      await TransactionSyncService.runBackgroundSync();
       if (TransactionSyncService.lastError != null) {
         debugPrint('ClickCircuit background sync: an event remains pending.');
-        return false;
+        return true;
       }
       return true;
     } catch (error, stackTrace) {
@@ -101,7 +101,7 @@ class ClickCircuitApp extends StatelessWidget {
     const surfaceBorder = Color(0xFFE4E8EF);
 
     return MaterialApp(
-      title: 'ClickCircuit',
+      title: 'DewlitePOS',
       debugShowCheckedModeBanner: false,
       builder: (context, child) {
         final mediaQuery = MediaQuery.of(context);

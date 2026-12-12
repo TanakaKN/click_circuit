@@ -2,6 +2,8 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
+from shops.operating_hours import transaction_time_source
+
 
 class CheckoutItemInputSerializer(serializers.Serializer):
     product_id = serializers.UUIDField()
@@ -79,5 +81,21 @@ class SaleOutputSerializer(serializers.Serializer):
     amount_paid = serializers.DecimalField(max_digits=12, decimal_places=2)
     change_given = serializers.DecimalField(max_digits=12, decimal_places=2)
     status = serializers.CharField()
-    created_at = serializers.DateTimeField(source="occurred_at")
+    created_at = serializers.SerializerMethodField()
+    occurred_at = serializers.DateTimeField(read_only=True)
+    client_created_at = serializers.DateTimeField(allow_null=True)
+    server_accepted_at = serializers.DateTimeField(allow_null=True)
+    timestamp_source = serializers.SerializerMethodField()
     items = SaleItemOutputSerializer(many=True)
+
+    @staticmethod
+    def get_timestamp_source(sale):
+        return transaction_time_source(
+            sale.client_created_at,
+            sale.server_accepted_at,
+            sale.created_at if sale.server_accepted_at is None else None,
+        )
+
+    @staticmethod
+    def get_created_at(sale):
+        return sale.server_accepted_at or sale.created_at

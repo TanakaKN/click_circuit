@@ -1,5 +1,5 @@
 
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 
 from django.db.models import Count, F, Q, Sum
 from django.utils import timezone
@@ -7,62 +7,22 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from creditors.models import CreditorPayment, CreditTransaction
-from inventory.models import BranchStock
+from creditors.models import CreditorPayment, CreditorPaymentReversal
 from shops.models import Branch, BranchStaffAssignment, Shop
+from shops.operating_hours import (
+    transaction_time_integrity,
+    with_trusted_transaction_time,
+)
 from .models import CashOutCategory
 
 from .models import CashOutEntry, Sale, SaleItem
 from .cash_book import get_cash_available_summary
 from .cash_book_models import CashAdjustment
+from .valuation import business_valuation
 
 
-def owner_business_values(shop, cash_sales, cash_repayments, expenses, drawings):
-    stocks = BranchStock.objects.filter(
-        branch__shop=shop,
-        branch__status=Branch.Status.ACTIVE,
-        product__shop=shop,
-        product__active=True,
-        quantity__gt=0,
-    ).select_related("product")
-    cost = Decimal("0")
-    selling = Decimal("0")
-    missing_cost = False
-    for stock in stocks:
-        selling += stock.quantity * stock.product.standard_price
-        if stock.product.cost_price is None:
-            missing_cost = True
-        else:
-            cost += stock.quantity * stock.product.cost_price
-
-    transactions = CreditTransaction.objects.filter(creditor__shop=shop)
-    charges = transactions.filter(transaction_type__in=[
-        CreditTransaction.TransactionType.CREDIT_SALE,
-        CreditTransaction.TransactionType.DEBIT_ADJUSTMENT,
-        CreditTransaction.TransactionType.STOCK_TRANSFER,
-    ]).aggregate(total=Sum("amount"))["total"] or Decimal("0")
-    credits = transactions.filter(transaction_type__in=[
-        CreditTransaction.TransactionType.CREDIT_ADJUSTMENT,
-        CreditTransaction.TransactionType.SALE_RETURN,
-    ]).aggregate(total=Sum("amount"))["total"] or Decimal("0")
-    payments = CreditorPayment.objects.filter(
-        creditor__shop=shop,
-    ).aggregate(total=Sum("amount"))["total"] or Decimal("0")
-    net_creditors = charges - credits - payments
-
-    def amount(value):
-        return str(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
-
-    return {
-        "stock_cost_value": None if missing_cost else amount(cost),
-        "stock_selling_value": amount(selling),
-        "stock_gross_profit": None if missing_cost else amount(selling - cost),
-        "stock_cost_complete": not missing_cost,
-        "creditor_net_balance": amount(net_creditors),
-        "business_value": None if missing_cost else amount(
-            cost + cash_sales + cash_repayments + net_creditors - expenses - drawings
-        ),
-    }
+def _money_text(value):
+    return str(value.quantize(Decimal("0.01")))
 
 
 class DailySalesSummaryView(APIView):
@@ -120,8 +80,9 @@ class DailySalesSummaryView(APIView):
 
         today = timezone.localdate()
 
-        today_sales = sales.filter(
-            occurred_at__date=today,
+        sales_history = with_trusted_transaction_time(sales)
+        today_sales = sales_history.filter(
+            _trusted_transaction_at__date=today,
         )
 
         summary = today_sales.aggregate(
@@ -133,14 +94,14 @@ class DailySalesSummaryView(APIView):
             summary["total_sales"] or Decimal("0.00")
         )
 
-        cash_outs = CashOutEntry.objects.filter(
-            shop=shop,
-            occurred_at__date=today,
+        cash_out_history = with_trusted_transaction_time(
+            CashOutEntry.objects.filter(shop=shop)
         )
         if role in ("branchmanager", "teller"):
-            cash_outs = cash_outs.filter(branch=branch)
+            cash_out_history = cash_out_history.filter(branch=branch)
         elif branch_id:
-            cash_outs = cash_outs.filter(branch_id=branch_id)
+            cash_out_history = cash_out_history.filter(branch_id=branch_id)
+        cash_outs = cash_out_history.filter(_trusted_transaction_at__date=today)
         expense_total = cash_outs.filter(
             kind=CashOutCategory.Kind.EXPENSE,
         ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
@@ -150,14 +111,14 @@ class DailySalesSummaryView(APIView):
         cash_sales = today_sales.filter(
             payment_method=Sale.PaymentMethod.CASH,
         ).aggregate(total=Sum("total"))["total"] or Decimal("0.00")
-        repayments = CreditorPayment.objects.filter(
-            occurred_at__date=today,
-            creditor__shop=shop,
+        repayment_history = with_trusted_transaction_time(
+            CreditorPayment.objects.filter(creditor__shop=shop)
         )
         if role in ("branchmanager", "teller"):
-            repayments = repayments.filter(branch=branch)
+            repayment_history = repayment_history.filter(branch=branch)
         elif branch_id:
-            repayments = repayments.filter(branch_id=branch_id)
+            repayment_history = repayment_history.filter(branch_id=branch_id)
+        repayments = repayment_history.filter(_trusted_transaction_at__date=today)
         repayment_total = repayments.aggregate(
             total=Sum("amount"),
         )["total"] or Decimal("0.00")
@@ -165,13 +126,39 @@ class DailySalesSummaryView(APIView):
         cash_repayment_total = repayments.filter(payment_method="cash").aggregate(
             total=Sum("amount"),
         )["total"] or Decimal("0.00")
-        manual_cash_movements = CashAdjustment.objects.filter(
-            branch__shop=shop, occurred_at__date=today,
+        repayment_reversals = CreditorPaymentReversal.objects.filter(
+            payment__creditor__shop=shop,
+            occurred_at__date=today,
         )
         if role in ("branchmanager", "teller"):
-            manual_cash_movements = manual_cash_movements.filter(branch=branch)
+            repayment_reversals = repayment_reversals.filter(
+                payment__branch=branch,
+            )
         elif branch_id:
-            manual_cash_movements = manual_cash_movements.filter(branch_id=branch_id)
+            repayment_reversals = repayment_reversals.filter(
+                payment__branch_id=branch_id,
+            )
+        reversal_total = repayment_reversals.aggregate(
+            total=Sum("amount"),
+            count=Count("id"),
+        )
+        cash_reversal_total = repayment_reversals.filter(
+            payment__payment_method="cash",
+        ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+        reversal_total_amount = reversal_total["total"] or Decimal("0.00")
+        manual_cash_history = with_trusted_transaction_time(
+            CashAdjustment.objects.filter(branch__shop=shop),
+            legacy_server_time_field="occurred_at",
+        )
+        if role in ("branchmanager", "teller"):
+            manual_cash_history = manual_cash_history.filter(branch=branch)
+        elif branch_id:
+            manual_cash_history = manual_cash_history.filter(
+                branch_id=branch_id
+            )
+        manual_cash_movements = manual_cash_history.filter(
+            _trusted_transaction_at__date=today
+        )
         manual_cash_in = manual_cash_movements.filter(
             direction=CashAdjustment.Direction.IN
         ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
@@ -214,7 +201,16 @@ class DailySalesSummaryView(APIView):
                 "drawing_total": str(drawing_total),
                 "cash_sales_total": str(cash_sales.quantize(Decimal("0.01"))),
                 "creditor_repayments": str(repayment_total),
+                "creditor_payment_reversals": _money_text(reversal_total_amount),
+                "creditor_repayments_net": _money_text(
+                    repayment_total - reversal_total_amount
+                ),
+                "creditor_payment_reversal_count": reversal_total["count"],
                 "cash_repayments_total": str(cash_repayment_total),
+                "cash_payment_reversals": _money_text(cash_reversal_total),
+                "cash_repayments_net": _money_text(
+                    cash_repayment_total - cash_reversal_total
+                ),
                 "cash_adjustments_in": str(manual_cash_in),
                 "cash_adjustments_out": str(manual_cash_out),
                 "cash_balance_change": str(
@@ -229,10 +225,16 @@ class DailySalesSummaryView(APIView):
                 "gross_profit": str(gross_profit) if gross_profit is not None else None,
                 "net_profit": str(net_profit) if net_profit is not None else None,
                 "profit_data_complete": costs_complete,
+                "transaction_time_integrity": transaction_time_integrity(
+                    sales_history,
+                    cash_out_history,
+                    repayment_history,
+                    manual_cash_history,
+                ),
                 "currency": "USD",
         }
-        if role == "shopowner" and not branch_id:
-            result.update(owner_business_values(
-                shop, cash_sales, cash_repayment_total, expense_total, drawing_total,
-            ))
+        # A branch filter scopes daily activity, not the owner's shop-wide
+        # valuation. Branch staff never receive these valuation fields.
+        if role == "shopowner":
+            result.update(business_valuation(shop))
         return Response(result)

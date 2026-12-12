@@ -7,6 +7,7 @@ from creditors.views import (
     CreditorAccountDetailView,
     CreditSaleCreateView,
     CreditorPaymentCreateView,
+    CreditorPaymentReverseView,
     CreditorBalanceAdjustmentView,
 )
 
@@ -35,6 +36,11 @@ urlpatterns = [
         "payments/",
         CreditorPaymentCreateView.as_view(),
         name="creditor-payment-create",
+    ),
+    path(
+        "payments/<uuid:payment_id>/reverse/",
+        CreditorPaymentReverseView.as_view(),
+        name="creditor-payment-reverse",
     ),
 
     path(

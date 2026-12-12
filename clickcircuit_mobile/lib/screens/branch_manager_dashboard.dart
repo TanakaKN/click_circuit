@@ -956,7 +956,7 @@ class _BranchManagerDashboardState extends State<BranchManagerDashboard> {
       case 6:
         return 'DAILY CASH ACCOUNTS';
       default:
-        return 'ClickCircuit';
+        return 'DewlitePOS';
     }
   }
 

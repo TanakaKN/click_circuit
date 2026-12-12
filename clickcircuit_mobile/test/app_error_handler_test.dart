@@ -55,6 +55,28 @@ void main() {
     );
   });
 
+  test(
+    'classifies a closed-shop response as deferred without losing the event',
+    () {
+      final deferred = ClickCircuitErrorHandler.responseException(
+        http.Response(
+          '{"code":"sync_deferred_shop_closed","detail":"Open at 09:00."}',
+          423,
+        ),
+      );
+
+      expect(deferred.kind, ClickCircuitErrorKind.syncDeferred);
+      expect(
+        ClickCircuitErrorHandler.message(deferred),
+        'Synchronization is deferred because the shop is closed. Open at 09:00.',
+      );
+      expect(
+        ClickCircuitErrorHandler.isTransactionOutcomeUnknown(deferred),
+        isFalse,
+      );
+    },
+  );
+
   test('preserves safe validation and hides technical response data', () {
     expect(
       ClickCircuitErrorHandler.message(

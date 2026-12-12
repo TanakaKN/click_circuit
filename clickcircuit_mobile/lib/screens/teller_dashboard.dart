@@ -424,11 +424,18 @@ class _TellerStockScreenState extends State<_TellerStockScreen> {
   bool _loading = true;
   String? _error;
   List<Map<String, dynamic>> _stock = [];
+  final _search = TextEditingController();
 
   @override
   void initState() {
     super.initState();
     _loadStock();
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
   }
 
   String _id(dynamic value) {
@@ -505,6 +512,15 @@ class _TellerStockScreenState extends State<_TellerStockScreen> {
         ),
       );
     }
+    final search = _search.text.trim().toLowerCase();
+    final matchingStock = _stock.where((row) {
+      final product = row['product'];
+      final name =
+          row['product_name'] ??
+          (product is Map ? product['name'] : null) ??
+          '';
+      return name.toString().toLowerCase().contains(search);
+    });
     return RefreshIndicator(
       onRefresh: _loadStock,
       child: ListView(
@@ -516,6 +532,22 @@ class _TellerStockScreenState extends State<_TellerStockScreen> {
             style: const TextStyle(color: Color(0xFF667085)),
           ),
           const SizedBox(height: 8),
+          TextField(
+            controller: _search,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: 'Search products by name',
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: search.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: 'Clear search',
+                      onPressed: () => setState(_search.clear),
+                      icon: const Icon(Icons.clear),
+                    ),
+            ),
+          ),
+          const SizedBox(height: 8),
           if (_stock.isEmpty)
             const Padding(
               padding: EdgeInsets.all(24),
@@ -524,7 +556,12 @@ class _TellerStockScreenState extends State<_TellerStockScreen> {
                 textAlign: TextAlign.center,
               ),
             ),
-          ..._stock.map((row) {
+          if (_stock.isNotEmpty && matchingStock.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(24),
+              child: Text('No products match your search.'),
+            ),
+          ...matchingStock.map((row) {
             final product = row['product'] is Map
                 ? Map<String, dynamic>.from(row['product'] as Map)
                 : <String, dynamic>{};

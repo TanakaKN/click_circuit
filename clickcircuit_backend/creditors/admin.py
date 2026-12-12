@@ -1,7 +1,12 @@
 
 from django.contrib import admin
 
-from .models import Creditor, CreditTransaction, CreditorPayment
+from .models import (
+    Creditor,
+    CreditorPayment,
+    CreditorPaymentReversal,
+    CreditTransaction,
+)
 
 
 @admin.register(Creditor)
@@ -95,6 +100,46 @@ class CreditorPaymentAdmin(admin.ModelAdmin):
         "receipt_reference",
         "notes",
         "received_by",
+        "created_at",
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(CreditorPaymentReversal)
+class CreditorPaymentReversalAdmin(admin.ModelAdmin):
+    list_display = (
+        "reference",
+        "payment",
+        "amount",
+        "reversed_by",
+        "occurred_at",
+    )
+    list_filter = ("occurred_at",)
+    search_fields = (
+        "reference",
+        "original_payment_reference",
+        "payment__creditor__name",
+        "reason",
+        "reversed_by__username",
+    )
+    readonly_fields = (
+        "id",
+        "payment",
+        "original_payment_reference",
+        "reference",
+        "client_event_id",
+        "amount",
+        "reason",
+        "reversed_by",
+        "occurred_at",
         "created_at",
     )
 

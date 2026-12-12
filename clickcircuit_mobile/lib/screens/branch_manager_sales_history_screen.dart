@@ -126,8 +126,8 @@ class _BranchManagerSalesHistoryScreenState
           .toList();
 
       sales.sort((a, b) {
-        final first = _parseDate(a['created_at']);
-        final second = _parseDate(b['created_at']);
+        final first = _parseDate(a['server_accepted_at'] ?? a['created_at']);
+        final second = _parseDate(b['server_accepted_at'] ?? b['created_at']);
 
         return (second ?? DateTime(1970)).compareTo(first ?? DateTime(1970));
       });
@@ -150,7 +150,7 @@ class _BranchManagerSalesHistoryScreenState
 
   List<Map<String, dynamic>> get _filteredSales {
     return _sales.where((sale) {
-      final date = _parseDate(sale['created_at']);
+      final date = _parseDate(sale['server_accepted_at'] ?? sale['created_at']);
 
       if (date == null || !_sameDate(date, _selectedDate)) {
         return false;
@@ -210,7 +210,22 @@ class _BranchManagerSalesHistoryScreenState
                     'Receipt: ${sale['receipt_number'] ?? sale['id'] ?? '-'}',
                   ),
                   const SizedBox(height: 8),
-                  Text('Time: ${_timeText(_parseDate(sale['created_at']))}'),
+                  if (sale['client_created_at'] != null)
+                    Text(
+                      'Device time (unverified): '
+                      '${_timeText(_parseDate(sale['client_created_at']))}',
+                    ),
+                  if (sale['server_accepted_at'] != null)
+                    Text(
+                      'Accepted by server: '
+                      '${_timeText(_parseDate(sale['server_accepted_at']))}',
+                    ),
+                  if (sale['client_created_at'] == null &&
+                      sale['server_accepted_at'] == null)
+                    Text(
+                      'Legacy recorded time (source unknown): '
+                      '${_timeText(_parseDate(sale['created_at']))}',
+                    ),
                   Text('Payment: ${_paymentLabel(sale['payment_method'])}'),
                   Text(
                     'Cashier: ${sale['cashier_name'] ?? sale['cashier'] ?? '-'}',
@@ -332,7 +347,8 @@ class _BranchManagerSalesHistoryScreenState
                 child: ListTile(
                   title: Text(sale['receipt_number']?.toString() ?? 'Sale'),
                   subtitle: Text(
-                    '${_timeText(_parseDate(sale['created_at']))}'
+                    '${_timeText(_parseDate(sale['server_accepted_at'] ?? sale['created_at']))}'
+                    '${sale['client_created_at'] == null ? '' : ' · device claimed ${_timeText(_parseDate(sale['client_created_at']))} (unverified)'}'
                     ' • ${_paymentLabel(sale['payment_method'])}',
                   ),
                   trailing: Text(

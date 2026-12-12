@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 
 import '../services/app_error_handler.dart';
@@ -19,8 +18,7 @@ class FirstPasswordChangeScreen extends StatefulWidget {
       _FirstPasswordChangeScreenState();
 }
 
-class _FirstPasswordChangeScreenState
-    extends State<FirstPasswordChangeScreen> {
+class _FirstPasswordChangeScreenState extends State<FirstPasswordChangeScreen> {
   final _formKey = GlobalKey<FormState>();
 
   final _newPasswordController = TextEditingController();
@@ -87,9 +85,7 @@ class _FirstPasswordChangeScreenState
 
       // Return to the application's original login route.
       // This avoids depending on the LoginScreen class name.
-      Navigator.of(context).popUntil(
-        (route) => route.isFirst,
-      );
+      Navigator.of(context).popUntil((route) => route.isFirst);
     } catch (error) {
       if (!mounted) return;
 
@@ -120,17 +116,13 @@ class _FirstPasswordChangeScreenState
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(24),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: 460,
-              ),
+              constraints: const BoxConstraints(maxWidth: 460),
               child: Card(
                 elevation: 0,
                 color: Colors.white,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(20),
-                  side: BorderSide(
-                    color: Colors.grey.shade200,
-                  ),
+                  side: BorderSide(color: Colors.grey.shade200),
                 ),
                 child: Padding(
                   padding: const EdgeInsets.all(28),
@@ -157,19 +149,15 @@ class _FirstPasswordChangeScreenState
                         const SizedBox(height: 10),
                         const Text(
                           'For your security, create a new password '
-                          'before accessing ClickCircuit.',
+                          'before accessing DewlitePOS.',
                           textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: Colors.grey,
-                          ),
+                          style: TextStyle(color: Colors.grey),
                         ),
                         const SizedBox(height: 10),
                         Text(
                           'Username: ${widget.username}',
                           textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w600,
-                          ),
+                          style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
                         const SizedBox(height: 28),
                         TextFormField(
@@ -180,9 +168,7 @@ class _FirstPasswordChangeScreenState
                           decoration: InputDecoration(
                             labelText: 'New password',
                             border: const OutlineInputBorder(),
-                            prefixIcon: const Icon(
-                              Icons.lock_outline,
-                            ),
+                            prefixIcon: const Icon(Icons.lock_outline),
                             suffixIcon: IconButton(
                               tooltip: _obscureNewPassword
                                   ? 'Show password'
@@ -228,9 +214,7 @@ class _FirstPasswordChangeScreenState
                           decoration: InputDecoration(
                             labelText: 'Confirm new password',
                             border: const OutlineInputBorder(),
-                            prefixIcon: const Icon(
-                              Icons.lock_person_outlined,
-                            ),
+                            prefixIcon: const Icon(Icons.lock_person_outlined),
                             suffixIcon: IconButton(
                               tooltip: _obscureConfirmPassword
                                   ? 'Show password'
@@ -255,8 +239,7 @@ class _FirstPasswordChangeScreenState
                               return 'Confirm your new password.';
                             }
 
-                            if (value !=
-                                _newPasswordController.text) {
+                            if (value != _newPasswordController.text) {
                               return 'The passwords do not match.';
                             }
 
@@ -267,10 +250,7 @@ class _FirstPasswordChangeScreenState
                         const Text(
                           'Your password must satisfy the rules '
                           'configured by the server.',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey,
-                          ),
+                          style: TextStyle(fontSize: 12, color: Colors.grey),
                         ),
                         if (_error != null) ...[
                           const SizedBox(height: 18),
@@ -282,9 +262,7 @@ class _FirstPasswordChangeScreenState
                             ),
                             child: Text(
                               _error!,
-                              style: const TextStyle(
-                                color: Color(0xFFB42318),
-                              ),
+                              style: const TextStyle(color: Color(0xFFB42318)),
                             ),
                           ),
                         ],
@@ -292,9 +270,7 @@ class _FirstPasswordChangeScreenState
                         SizedBox(
                           height: 50,
                           child: FilledButton(
-                            onPressed: _loading
-                                ? null
-                                : _changePassword,
+                            onPressed: _loading ? null : _changePassword,
                             style: FilledButton.styleFrom(
                               backgroundColor: primaryBlue,
                             ),

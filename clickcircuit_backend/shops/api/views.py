@@ -2,13 +2,18 @@
 import re
 import secrets
 import string
+from copy import copy
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
+from datetime import time
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
 from django.db import IntegrityError, transaction
 from django.db.models import Sum
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 
 from rest_framework import status
 from rest_framework.authtoken.models import Token
@@ -25,7 +30,9 @@ from shops.models import (
     DeletedBranchArchive,
     DeletedShopArchive,
     Shop,
+    ShopClosureRequest,
 )
+from shops.operating_hours import operating_hours_denial, valid_operating_hours
 from inventory.models import BranchStock, Product, StockMovement
 
 from .serializers import ShopRegistrationSerializer
@@ -147,6 +154,38 @@ class ShopListView(APIView):
         )
 
 
+class PlatformAdminDashboardSummaryView(APIView):
+    permission_classes = [IsPlatformAdmin]
+
+    def get(self, request):
+        shops = Shop.objects.all()
+        users = User.objects.all()
+        return Response(
+            {
+                "shops": {
+                    "total": shops.count(),
+                    "active": shops.filter(status=Shop.Status.ACTIVE).count(),
+                    "suspended": shops.filter(
+                        status=Shop.Status.SUSPENDED
+                    ).count(),
+                    "closed": shops.filter(status=Shop.Status.CLOSED).count(),
+                },
+                "users": {
+                    "total": users.count(),
+                    "active": users.filter(is_active=True).count(),
+                    "inactive": users.filter(is_active=False).count(),
+                },
+                "deactivation_requests": {
+                    "pending": ShopClosureRequest.objects.filter(
+                        status=ShopClosureRequest.Status.PENDING
+                    ).count(),
+                },
+                "pending_shop_registrations_supported": False,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
 class ShopOwnerDashboardView(APIView):
     """Return only shops belonging to the authenticated shop owner."""
 
@@ -216,7 +255,7 @@ class ShopSyncSettingsView(APIView):
         shop = self._shop_for_user(request.user)
         if shop is None:
             return Response({"detail": "No active shop is assigned."}, status=403)
-        return Response({"sync_interval": shop.sync_interval})
+        return Response(self._settings_data(shop))
 
     def patch(self, request):
         if request.user.role != User.Role.SHOP_OWNER:
@@ -224,13 +263,143 @@ class ShopSyncSettingsView(APIView):
         shop = self._shop_for_user(request.user)
         if shop is None:
             return Response({"detail": "No active shop is assigned."}, status=403)
-        interval = request.data.get("sync_interval")
         valid_intervals = {value for value, _label in Shop.SyncInterval.choices}
-        if interval not in valid_intervals:
-            return Response({"sync_interval": "Select a supported sync interval."}, status=400)
-        shop.sync_interval = interval
-        shop.save(update_fields=["sync_interval", "updated_at"])
-        return Response({"sync_interval": shop.sync_interval})
+        updates = {}
+        errors = {}
+
+        if "sync_interval" in request.data:
+            interval = request.data["sync_interval"]
+            if not isinstance(interval, str) or interval not in valid_intervals:
+                errors["sync_interval"] = "Select a supported sync interval."
+            else:
+                updates["sync_interval"] = interval
+
+        if "operating_hours_enabled" in request.data:
+            enabled = request.data["operating_hours_enabled"]
+            if not isinstance(enabled, bool):
+                errors["operating_hours_enabled"] = "Enter true or false."
+            else:
+                updates["operating_hours_enabled"] = enabled
+
+        for field in ("opening_time", "closing_time"):
+            if field not in request.data:
+                continue
+            try:
+                value = time.fromisoformat(str(request.data[field]))
+                if value.tzinfo is not None:
+                    raise ValueError
+                updates[field] = value
+            except (TypeError, ValueError):
+                errors[field] = "Enter a time in HH:MM format."
+
+        if "operating_days" in request.data:
+            days = request.data["operating_days"]
+            if not isinstance(days, list):
+                errors["operating_days"] = "Enter a list of weekdays from 0 to 6."
+            else:
+                updates["operating_days"] = days
+
+        if "business_timezone" in request.data:
+            zone = request.data["business_timezone"]
+            try:
+                if not isinstance(zone, str) or not zone.strip():
+                    raise ZoneInfoNotFoundError
+                ZoneInfo(zone)
+                updates["business_timezone"] = zone
+            except (ZoneInfoNotFoundError, ValueError):
+                errors["business_timezone"] = "Select a valid IANA timezone."
+
+        if errors:
+            return Response(errors, status=400)
+        if not updates:
+            return Response(
+                {"detail": "Provide at least one supported setting."},
+                status=400,
+            )
+
+        opening = updates.get("opening_time", shop.opening_time)
+        closing = updates.get("closing_time", shop.closing_time)
+        days = updates.get("operating_days", shop.operating_days)
+        enabled = updates.get(
+            "operating_hours_enabled",
+            shop.operating_hours_enabled,
+        )
+        if not isinstance(days, list) or not all(
+            isinstance(day, int)
+            and not isinstance(day, bool)
+            and 0 <= day <= 6
+            for day in days
+        ) or len(days) != len(set(days)):
+            return Response(
+                {"operating_days": "Select unique weekdays from 0 to 6."},
+                status=400,
+            )
+        if enabled and not valid_operating_hours(opening, closing, days):
+            return Response(
+                {
+                    "operating_hours": (
+                        "Set different opening and closing times and select "
+                        "at least one valid operating day."
+                    )
+                },
+                status=400,
+            )
+        with transaction.atomic():
+            shop = Shop.objects.select_for_update().get(pk=shop.pk)
+            now = timezone.now()
+            shop_is_closed = (
+                shop.operating_hours_enabled
+                and operating_hours_denial(shop, now=now) is not None
+            )
+            if (
+                updates.get("operating_hours_enabled") is False
+                and shop_is_closed
+            ):
+                return Response(
+                    {
+                        "operating_hours_enabled": (
+                            "Operating hours cannot be disabled while the shop "
+                            "is closed. Configure the next opening period instead."
+                        )
+                    },
+                    status=403,
+                )
+            if shop_is_closed:
+                proposed_schedule = copy(shop)
+                for field in (
+                    "opening_time",
+                    "closing_time",
+                    "operating_days",
+                    "business_timezone",
+                ):
+                    if field in updates:
+                        setattr(proposed_schedule, field, updates[field])
+                if operating_hours_denial(proposed_schedule, now=now) is None:
+                    return Response(
+                        {
+                            "operating_hours": (
+                                "A closed shop's schedule can be changed for "
+                                "the next opening, but cannot be used to reopen "
+                                "the current closed period."
+                            )
+                        },
+                        status=403,
+                    )
+            for field, value in updates.items():
+                setattr(shop, field, value)
+            shop.save(update_fields=[*updates.keys(), "updated_at"])
+        return Response(self._settings_data(shop))
+
+    @staticmethod
+    def _settings_data(shop):
+        return {
+            "sync_interval": shop.sync_interval,
+            "operating_hours_enabled": shop.operating_hours_enabled,
+            "opening_time": shop.opening_time.strftime("%H:%M"),
+            "closing_time": shop.closing_time.strftime("%H:%M"),
+            "operating_days": shop.operating_days,
+            "business_timezone": shop.business_timezone,
+        }
 
 
 class ShopOwnerBranchListCreateView(APIView):
@@ -889,6 +1058,7 @@ class ShopOwnerBranchStatusView(APIView):
             active_staff_count = BranchStaffAssignment.objects.filter(
                 branch=branch,
                 status=BranchStaffAssignment.Status.ACTIVE,
+                user__is_active=True,
             ).count()
 
             if active_staff_count:
@@ -1001,6 +1171,16 @@ class ShopOwnerBranchDeleteView(APIView):
             # Capture branch-specific figures before deleting operational rows.
             assignments = BranchStaffAssignment.objects.filter(branch=branch)
             employee_count = assignments.values("user_id").distinct().count()
+            if employee_count:
+                return Response(
+                    {
+                        "error": (
+                            "Reassign staff before deleting this branch so "
+                            "their accounts remain linked to the shop."
+                        )
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
 
             stock_rows = BranchStock.objects.filter(branch=branch)
             product_count = stock_rows.values("product_id").distinct().count()

@@ -55,6 +55,16 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
 
   String _money(dynamic value) => '\$${ClickCircuitFormatters.amount(value)}';
 
+  String _formatDateTime(dynamic value) {
+    final date = DateTime.tryParse(value?.toString() ?? '');
+    if (date == null) return value?.toString() ?? '';
+    return '${date.day.toString().padLeft(2, '0')}/'
+        '${date.month.toString().padLeft(2, '0')}/'
+        '${date.year} '
+        '${date.hour.toString().padLeft(2, '0')}:'
+        '${date.minute.toString().padLeft(2, '0')}';
+  }
+
   double _number(dynamic value) =>
       double.tryParse(value?.toString() ?? '') ?? 0;
 
@@ -126,6 +136,15 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
           '_kind': 'payment',
           '_sortDate': payment['created_at']?.toString() ?? '',
         });
+        for (final reversal in _asMaps(payment['reversals'])) {
+          history.add({
+            ...reversal,
+            '_kind': 'payment_reversal',
+            'branch_name': payment['branch_name'],
+            'payment_reference': payment['receipt_reference'],
+            '_sortDate': reversal['created_at']?.toString() ?? '',
+          });
+        }
       }
 
       history.sort((a, b) {
@@ -573,6 +592,8 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
         final localPayment = <String, dynamic>{
           '_kind': 'payment',
           '_sortDate': DateTime.now().toIso8601String(),
+          'created_at': paymentPayload['client_created_at'],
+          'client_created_at': paymentPayload['client_created_at'],
           'amount': details['amount'],
           'payment_method': details['payment_method'],
           'receipt_reference': details['reference']?.isNotEmpty == true
@@ -637,6 +658,89 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
       }
     } catch (e) {
       _showMessage(_message(e), isError: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _reversePayment(Map<String, dynamic> payment) async {
+    if (!_canManage || _busy) return;
+    final remaining = _number(payment['remaining_reversible_amount']);
+    if (remaining <= 0) return;
+
+    final amountController = TextEditingController(
+      text: remaining.toStringAsFixed(2),
+    );
+    final reasonController = TextEditingController();
+    final details = await showDialog<Map<String, String>>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Reverse creditor payment?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Payment ${payment['receipt_reference']?.toString().isNotEmpty == true ? payment['receipt_reference'] : payment['id']} '
+              'has ${_money(remaining)} remaining reversible.',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: amountController,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(labelText: 'Amount to reverse'),
+            ),
+            TextField(
+              controller: reasonController,
+              maxLines: 2,
+              decoration: const InputDecoration(labelText: 'Reversal reason'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final amount = _number(amountController.text);
+              final reason = reasonController.text.trim();
+              if (amount <= 0 || amount > remaining || reason.length < 5) {
+                return;
+              }
+              Navigator.pop(dialogContext, {
+                'amount': amount.toStringAsFixed(2),
+                'reason': reason,
+              });
+            },
+            child: const Text('Confirm reversal'),
+          ),
+        ],
+      ),
+    );
+    amountController.dispose();
+    reasonController.dispose();
+    if (details == null || !mounted) return;
+
+    setState(() => _busy = true);
+    try {
+      final result = await CreditorsApi.reversePayment(
+        token: widget.token,
+        paymentId: payment['id'].toString(),
+        amount: details['amount']!,
+        reason: details['reason']!,
+        clientEventId: TransactionSyncService.newEventId(),
+      );
+      await _loadDetails();
+      if (mounted) {
+        _showMessage(
+          result['message']?.toString() ?? 'Payment reversal recorded.',
+        );
+      }
+    } catch (error) {
+      _showMessage(_message(error), isError: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -788,6 +892,7 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
 
   Widget _buildHistoryItem(Map<String, dynamic> item) {
     final isPayment = item['_kind'] == 'payment';
+    final isPaymentReversal = item['_kind'] == 'payment_reversal';
     final type = item['type']?.toString() ?? '';
     final amount = _number(item['amount']);
 
@@ -800,23 +905,24 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
     final color = positive ? _green : _red;
     final sign = positive ? '−' : '+';
 
-    final title = isPayment
+    final title = isPaymentReversal
+        ? 'Payment reversal'
+        : isPayment
         ? 'Payment received'
         : (item['type_display']?.toString().isNotEmpty == true
               ? item['type_display'].toString()
               : type.replaceAll('_', ' '));
 
-    final dateText = item['created_at']?.toString() ?? '';
-    final parsedDate = DateTime.tryParse(dateText);
-    final displayDate = parsedDate == null
-        ? dateText
-        : '${parsedDate.day.toString().padLeft(2, '0')}/'
-              '${parsedDate.month.toString().padLeft(2, '0')}/'
-              '${parsedDate.year} '
-              '${parsedDate.hour.toString().padLeft(2, '0')}:'
-              '${parsedDate.minute.toString().padLeft(2, '0')}';
+    final displayDate = _formatDateTime(item['created_at']);
+    final acceptedDate = _formatDateTime(item['server_accepted_at']);
 
-    final description = isPayment
+    final description = isPaymentReversal
+        ? [
+            item['reference']?.toString(),
+            item['payment_reference']?.toString(),
+            item['reason']?.toString(),
+          ].where((part) => part != null && part.trim().isNotEmpty).join(' • ')
+        : isPayment
         ? [
             item['payment_method']?.toString(),
             item['receipt_reference']?.toString(),
@@ -833,7 +939,9 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
     final leading = CircleAvatar(
       backgroundColor: color.withValues(alpha: 0.10),
       child: Icon(
-        isPayment ? Icons.payments_outlined : Icons.receipt_long_outlined,
+        isPayment || isPaymentReversal
+            ? Icons.payments_outlined
+            : Icons.receipt_long_outlined,
         color: color,
       ),
     );
@@ -842,7 +950,13 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
       children: [
         if (item['branch_name'] != null) Text(item['branch_name'].toString()),
         if (description.isNotEmpty) Text(description),
-        if (displayDate.isNotEmpty) Text(displayDate),
+        if (displayDate.isNotEmpty && item['client_created_at'] != null)
+          Text('Device time claimed: $displayDate'),
+        if (displayDate.isNotEmpty &&
+            item['client_created_at'] == null &&
+            acceptedDate.isEmpty)
+          Text('Recorded time (source unavailable): $displayDate'),
+        if (acceptedDate.isNotEmpty) Text('Accepted by server: $acceptedDate'),
       ],
     );
     final amountWidget = Text(
@@ -868,7 +982,22 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
                 ),
               ),
               subtitle: subtitle,
-              trailing: amountWidget,
+              trailing:
+                  isPayment &&
+                      _canManage &&
+                      _number(item['remaining_reversible_amount']) > 0
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        amountWidget,
+                        IconButton(
+                          tooltip: 'Reverse payment',
+                          onPressed: _busy ? null : () => _reversePayment(item),
+                          icon: const Icon(Icons.undo, color: _red),
+                        ),
+                      ],
+                    )
+                  : amountWidget,
             )
           : ExpansionTile(
               leading: leading,

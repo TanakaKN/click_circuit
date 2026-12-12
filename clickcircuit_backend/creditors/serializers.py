@@ -133,6 +133,28 @@ class CreditorPaymentInputSerializer(serializers.Serializer):
     )
 
 
+class CreditorPaymentReversalInputSerializer(serializers.Serializer):
+    client_event_id = serializers.UUIDField()
+    amount = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        min_value=Decimal("0.01"),
+    )
+    reason = serializers.CharField(
+        max_length=1000,
+        min_length=5,
+        trim_whitespace=True,
+    )
+
+    def validate_reason(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError(
+                "A reason is required to reverse a creditor payment."
+            )
+        return value
+
+
 class CreditorBalanceAdjustmentInputSerializer(serializers.Serializer):
     branch_id = serializers.UUIDField()
     adjustment_type = serializers.ChoiceField(

@@ -19,6 +19,7 @@ from accounts.models import AuditLog
 from accounts.sqlite_transactions import retry_sqlite_transaction
 from creditors.models import Creditor, CreditTransaction
 from shops.models import Branch, Shop
+from shops.operating_hours import transaction_timestamps
 
 from .models import (
     BranchStock,
@@ -323,6 +324,7 @@ class StockTransferListCreateView(APIView):
                 # Serialize stock-transfer creation for this shop so both
                 # idempotency checks and missing destination stock rows are safe.
                 locked_shop = Shop.objects.select_for_update().get(pk=shop.pk)
+                now = transaction_timestamps(request.user)["server_accepted_at"]
                 existing = _transfer_for_event(locked_shop, event_id, fingerprint)
                 if existing is not None:
                     return Response({
@@ -441,7 +443,6 @@ class StockTransferListCreateView(APIView):
                 else:
                     balance_after = None
 
-                now = timezone.now()
                 transfer = StockTransfer.objects.create(
                     shop=locked_shop,
                     reference=f"ST-{uuid.uuid4().hex.upper()}",
@@ -515,6 +516,7 @@ class StockTransferListCreateView(APIView):
                         reference=transfer.reference,
                         notes=data.get("reason", "").strip(),
                         performed_by=request.user,
+                        server_accepted_at=now,
                     )
                     if destination is not None:
                         destination_stock = destination_stocks.get(product.pk)
@@ -560,6 +562,7 @@ class StockTransferListCreateView(APIView):
                             reference=transfer.reference,
                             notes=data.get("reason", "").strip(),
                             performed_by=request.user,
+                            server_accepted_at=now,
                         )
 
                 if locked_creditor is not None:
@@ -576,6 +579,7 @@ class StockTransferListCreateView(APIView):
                         recorded_by=request.user,
                         stock_transfer=transfer,
                         occurred_at=now,
+                        server_accepted_at=now,
                     )
 
                 AuditLog.objects.create(

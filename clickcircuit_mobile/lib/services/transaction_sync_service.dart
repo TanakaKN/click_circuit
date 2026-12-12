@@ -16,12 +16,36 @@ class TransactionSyncService {
   TransactionSyncService._();
 
   static Timer? _timer;
+  static Timer? _closedShopRetryTimer;
   static StreamSubscription<List<ConnectivityResult>>?
   _connectivitySubscription;
   static String _interval = 'manual';
   static bool _syncing = false;
   static String? lastError;
   static DateTime? lastSuccessfulSync;
+  @visibleForTesting
+  static Future<bool> Function()? connectivityCheckOverride;
+  @visibleForTesting
+  static Future<String?> Function(String)? tokenLookupOverride;
+  @visibleForTesting
+  static Future<http.Response> Function(
+    String path,
+    String token,
+    Map<String, dynamic> payload,
+    bool patch,
+  )?
+  requestOverride;
+  @visibleForTesting
+  static Future<List<OfflineEvent>> Function()? pendingEventsOverride;
+  @visibleForTesting
+  static Future<int> Function()? pendingEventCountOverride;
+  @visibleForTesting
+  static Future<void> Function(OfflineEvent)? markEventSyncedOverride;
+  @visibleForTesting
+  static Future<void> Function(OfflineEvent, String)?
+  markEventDeferredOverride;
+  @visibleForTesting
+  static Future<void> Function(OfflineEvent, Object)? markEventFailedOverride;
 
   static const intervalLabels = <String, String>{
     'instant': 'Instantly',
@@ -55,11 +79,38 @@ class TransactionSyncService {
     _ => null,
   };
 
+  @visibleForTesting
+  static Duration? retryDelayFor(String interval) => _durationFor(interval);
+
+  @visibleForTesting
+  static Future<void> resetForTesting() async {
+    _timer?.cancel();
+    _timer = null;
+    _closedShopRetryTimer?.cancel();
+    _closedShopRetryTimer = null;
+    await _connectivitySubscription?.cancel();
+    _connectivitySubscription = null;
+    connectivityCheckOverride = null;
+    tokenLookupOverride = null;
+    requestOverride = null;
+    pendingEventsOverride = null;
+    pendingEventCountOverride = null;
+    markEventSyncedOverride = null;
+    markEventDeferredOverride = null;
+    markEventFailedOverride = null;
+    _interval = 'manual';
+    _syncing = false;
+    lastError = null;
+    lastSuccessfulSync = null;
+  }
+
   static Future<void> configure({
     required String token,
     required String interval,
   }) async {
     _timer?.cancel();
+    _closedShopRetryTimer?.cancel();
+    _closedShopRetryTimer = null;
     _connectivitySubscription ??= Connectivity().onConnectivityChanged.listen((
       results,
     ) {
@@ -70,6 +121,7 @@ class TransactionSyncService {
     });
     if (_supportsBackgroundTasks) {
       await Workmanager().cancelByUniqueName('clickcircuit-periodic-sync');
+      await Workmanager().cancelByUniqueName('clickcircuit-retry-sync');
     }
     _interval = intervalLabels.containsKey(interval) ? interval : 'manual';
     await OfflineStore.saveSnapshot('sync_interval', {'value': _interval});
@@ -88,8 +140,19 @@ class TransactionSyncService {
           frequency: duration,
           existingWorkPolicy: ExistingPeriodicWorkPolicy.replace,
         );
+      } else if (_supportsBackgroundTasks &&
+          await _pendingEventCount() > 0) {
+        await _scheduleBackgroundRetry(duration);
       }
     }
+  }
+
+  static Future<void> runBackgroundSync() async {
+    final savedInterval = await readPolicy();
+    _interval = intervalLabels.containsKey(savedInterval)
+        ? savedInterval!
+        : 'manual';
+    await syncPending();
   }
 
   static Future<String> enqueue({
@@ -123,21 +186,51 @@ class TransactionSyncService {
 
   static String newEventId() => _uuidV4();
 
-  static Future<int> pendingCount() => OfflineStore.pendingEventCount();
+  static Future<int> pendingCount() => _pendingEventCount();
+
+  static Future<List<OfflineEvent>> _pendingEvents() =>
+      pendingEventsOverride?.call() ?? OfflineStore.pendingEvents();
+
+  static Future<int> _pendingEventCount() =>
+      pendingEventCountOverride?.call() ?? OfflineStore.pendingEventCount();
+
+  static Future<void> _markEventSynced(OfflineEvent event) =>
+      markEventSyncedOverride?.call(event) ??
+      OfflineStore.markEventSynced(event);
+
+  static Future<void> _markEventDeferred(
+    OfflineEvent event,
+    String message,
+  ) =>
+      markEventDeferredOverride?.call(event, message) ??
+      OfflineStore.markEventDeferred(event, message);
+
+  static Future<void> _markEventFailed(
+    OfflineEvent event,
+    Object error,
+  ) =>
+      markEventFailedOverride?.call(event, error) ??
+      OfflineStore.markEventFailed(event, error);
 
   static Future<void> syncPending() async {
     if (_syncing) return;
     _syncing = true;
     lastError = null;
     try {
-      final connectivity = await Connectivity().checkConnectivity();
-      if (connectivity.every((result) => result == ConnectivityResult.none)) {
+      final hasConnectivity = connectivityCheckOverride != null
+          ? await connectivityCheckOverride!()
+          : (await Connectivity().checkConnectivity()).any(
+              (result) => result != ConnectivityResult.none,
+            );
+      if (!hasConnectivity) {
         throw const ClickCircuitException(ClickCircuitErrorKind.noInternet);
       }
 
-      for (final event in await OfflineStore.pendingEvents()) {
+      for (final event in await _pendingEvents()) {
         try {
-          final token = await LocalAuthService.tokenFor(event.actorUsername);
+          final token = tokenLookupOverride != null
+              ? await tokenLookupOverride!(event.actorUsername)
+              : await LocalAuthService.tokenFor(event.actorUsername);
           if (token == null || token.isEmpty) {
             throw StateError(
               'The originating user must sign in online before this event can sync.',
@@ -157,33 +250,47 @@ class TransactionSyncService {
             'sync_settings' => '/api/shops/owners/sync-settings/',
             _ => throw StateError('Unsupported queued event type.'),
           };
-          final request = event.eventType == 'sync_settings'
-              ? http.patch(
-                  Uri.parse('${PlatformAdminApi.baseUrl}$path'),
-                  headers: {
-                    'Authorization': 'Token $token',
-                    'Accept': 'application/json',
-                    'Content-Type': 'application/json',
-                  },
-                  body: jsonEncode(payload),
-                )
-              : http.post(
-                  Uri.parse('${PlatformAdminApi.baseUrl}$path'),
-                  headers: {
-                    'Authorization': 'Token $token',
-                    'Accept': 'application/json',
-                    'Content-Type': 'application/json',
-                  },
-                  body: jsonEncode(payload),
+          final eventPayload = Map<String, dynamic>.from(payload);
+          final sender = requestOverride;
+          final Future<http.Response> request;
+          if (sender != null) {
+            request = sender(
+                  path,
+                  token,
+                  eventPayload,
+                  event.eventType == 'sync_settings',
                 );
+          } else {
+            request = _sendRequest(
+              path,
+              token,
+              eventPayload,
+              event.eventType == 'sync_settings',
+            );
+          }
           final response = await request.timeout(const Duration(seconds: 25));
           if (response.statusCode < 200 || response.statusCode >= 300) {
             throw ClickCircuitErrorHandler.responseException(response);
           }
-          await OfflineStore.markEventSynced(event);
+          await _markEventSynced(event);
+          _closedShopRetryTimer?.cancel();
+          _closedShopRetryTimer = null;
           lastSuccessfulSync = DateTime.now();
         } catch (error) {
-          await OfflineStore.markEventFailed(event, error);
+          if (error is ClickCircuitException &&
+              error.kind == ClickCircuitErrorKind.syncDeferred) {
+            final message = ClickCircuitErrorHandler.message(error);
+            await _markEventDeferred(event, message);
+            lastError = message;
+            if (_interval == 'instant') {
+              _closedShopRetryTimer ??= Timer.periodic(
+                const Duration(minutes: 5),
+                (_) => unawaited(syncPending()),
+              );
+            }
+            break;
+          }
+          await _markEventFailed(event, error);
           lastError = ClickCircuitErrorHandler.message(error);
           if (error is ClickCircuitException &&
               (error.statusCode == 401 || error.statusCode == 403)) {
@@ -195,7 +302,50 @@ class TransactionSyncService {
       lastError = ClickCircuitErrorHandler.message(error);
     } finally {
       _syncing = false;
+      if (_supportsBackgroundTasks && _interval != 'manual') {
+        try {
+          if (await _pendingEventCount() > 0) {
+            final interval = _durationFor(_interval);
+            if (_interval == 'instant' ||
+                (interval != null && interval < const Duration(minutes: 15))) {
+              await _scheduleBackgroundRetry(
+                _interval == 'instant' ? const Duration(minutes: 5) : interval!,
+              );
+            }
+          }
+        } catch (error) {
+          lastError = ClickCircuitErrorHandler.message(error);
+        }
+      }
     }
+  }
+
+  static Future<void> _scheduleBackgroundRetry(Duration delay) async {
+    if (!_supportsBackgroundTasks) return;
+    await Workmanager().registerOneOffTask(
+      'clickcircuit-retry-sync',
+      'clickcircuit-sync',
+      initialDelay: delay,
+      existingWorkPolicy: ExistingWorkPolicy.replace,
+    );
+  }
+
+  static Future<http.Response> _sendRequest(
+    String path,
+    String token,
+    Map<String, dynamic> payload,
+    bool patch,
+  ) {
+    final uri = Uri.parse('${PlatformAdminApi.baseUrl}$path');
+    final headers = {
+      'Authorization': 'Token $token',
+      'Accept': 'application/json',
+      'Content-Type': 'application/json',
+    };
+    final body = jsonEncode(payload);
+    return patch
+        ? http.patch(uri, headers: headers, body: body)
+        : http.post(uri, headers: headers, body: body);
   }
 
   static Future<String?> readPolicy() async {

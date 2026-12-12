@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:clickcircuit_mobile/screens/branch_manager_daily_figures.dart';
 import 'package:clickcircuit_mobile/screens/daily_cash_accounts_screen.dart';
 import 'package:clickcircuit_mobile/screens/product_management_screen.dart';
+import 'package:clickcircuit_mobile/screens/product_stock_history_screen.dart';
 import 'package:clickcircuit_mobile/screens/stock_transfers_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +13,107 @@ import 'package:http/testing.dart';
 http.Response _json(Object body) => http.Response(jsonEncode(body), 200);
 
 void main() {
+  testWidgets('stock history is paginated and marks incomplete coverage', (
+    tester,
+  ) async {
+    var historyRequests = 0;
+    await http.runWithClient(
+      () async {
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: ProductStockHistoryScreen(
+              token: 'test',
+              productId: 'product-1',
+              productName: 'Rice',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Sold 1 item'), findsOneWidget);
+        expect(find.textContaining('History is incomplete'), findsOneWidget);
+        await tester.tap(find.text('Load older movements'));
+        await tester.pumpAndSettle();
+        expect(find.text('Received 2 items'), findsOneWidget);
+        expect(historyRequests, 2);
+      },
+      () => MockClient((request) async {
+        if (request.url.path.contains('stock-history')) {
+          historyRequests++;
+          final older = request.url.queryParameters['offset'] == '1';
+          return _json({
+            'count': 2,
+            'next_offset': older ? null : 1,
+            'history_complete': false,
+            'opening_balance_limitation':
+                'Opening stock history is missing or cannot be verified.',
+            'results': [
+              {
+                'id': older ? 'older' : 'newer',
+                'description': older ? 'Received 2 items' : 'Sold 1 item',
+                'movement_type_display': older ? 'Stock Received' : 'Sale',
+                'quantity_change': older ? '2' : '-1',
+                'quantity_after': older ? '3' : '1',
+                'created_at': '2026-12-12T10:00:00Z',
+                'branch_name': 'Main',
+              },
+            ],
+          });
+        }
+        return _json({});
+      }),
+    );
+  });
+
+  testWidgets('product search filters by name without reloading', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1000, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    var requests = 0;
+    await http.runWithClient(
+      () async {
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: ProductManagementScreen(initialToken: 'test'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final initialRequests = requests;
+        final search = find.byType(TextField).first;
+        await tester.enterText(search, 'rIcE');
+        await tester.pumpAndSettle();
+        expect(find.text('Rice'), findsOneWidget);
+        expect(find.text('Soap'), findsNothing);
+        await tester.enterText(search, 'missing');
+        await tester.pumpAndSettle();
+        expect(find.text('No products match your search.'), findsOneWidget);
+        await tester.tap(find.byTooltip('Clear search'));
+        await tester.pumpAndSettle();
+        expect(find.text('Rice'), findsOneWidget);
+        expect(find.text('Soap'), findsOneWidget);
+        expect(requests, initialRequests);
+      },
+      () => MockClient((request) async {
+        requests++;
+        if (request.url.path.contains('daily-summary')) {
+          return _json({'stock_cost_complete': true});
+        }
+        if (request.url.path.contains('branches')) {
+          return _json({'branches': []});
+        }
+        if (request.url.path.contains('products')) {
+          return _json({
+            'results': [
+              {'id': '1', 'name': 'Rice', 'sku': 'R', 'standard_price': '1'},
+              {'id': '2', 'name': 'Soap', 'sku': 'S', 'standard_price': '2'},
+            ],
+          });
+        }
+        return _json({'results': []});
+      }),
+    );
+  });
+
   testWidgets(
     'product stock values show incomplete costs without hiding selling value',
     (tester) async {

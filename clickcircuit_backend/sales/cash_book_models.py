@@ -26,6 +26,8 @@ class CashCount(models.Model):
     )
     notes = models.TextField(blank=True)
     client_event_id = models.UUIDField(null=True, blank=True, unique=True)
+    client_created_at = models.DateTimeField(null=True, blank=True)
+    server_accepted_at = models.DateTimeField(null=True, blank=True, db_index=True)
 
     class Meta:
         ordering = ("-occurred_at", "-id")
@@ -55,6 +57,8 @@ class CashAdjustment(models.Model):
     )
     reason = models.CharField(max_length=300)
     client_event_id = models.UUIDField(null=True, blank=True, unique=True)
+    client_created_at = models.DateTimeField(null=True, blank=True)
+    server_accepted_at = models.DateTimeField(null=True, blank=True, db_index=True)
 
     class Meta:
         ordering = ("-occurred_at", "-id")

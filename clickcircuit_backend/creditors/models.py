@@ -5,7 +5,8 @@ from decimal import Decimal
 from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
-from django.db.models import Sum
+from django.db.models import DecimalField, F, OuterRef, Subquery, Sum, Value
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 
@@ -61,27 +62,11 @@ class Creditor(models.Model):
 
     @property
     def outstanding_balance(self):
-        """Calculate debt from recorded transactions less payments."""
-        charges = self.transactions.filter(
-            transaction_type__in=[
-                CreditTransaction.TransactionType.CREDIT_SALE,
-                CreditTransaction.TransactionType.DEBIT_ADJUSTMENT,
-                CreditTransaction.TransactionType.STOCK_TRANSFER,
-            ]
-        ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
-
-        credits = self.transactions.filter(
-            transaction_type__in=[
-                CreditTransaction.TransactionType.CREDIT_ADJUSTMENT,
-                CreditTransaction.TransactionType.SALE_RETURN,
-            ]
-        ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
-
-        payments = self.payments.aggregate(
-            total=Sum("amount")
-        )["total"] or Decimal("0.00")
-
-        return charges - credits - payments
+        """Calculate debt using the same signed ledger math as shop valuation."""
+        return net_outstanding_balance(
+            self.transactions.all(),
+            self.payments.all(),
+        )
 
     @property
     def available_credit(self):
@@ -137,6 +122,8 @@ class CreditTransaction(models.Model):
         blank=True,
     )
     occurred_at = models.DateTimeField(default=timezone.now, db_index=True)
+    client_created_at = models.DateTimeField(null=True, blank=True)
+    server_accepted_at = models.DateTimeField(null=True, blank=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -203,6 +190,8 @@ class CreditorPayment(models.Model):
         related_name="received_creditor_payments",
     )
     occurred_at = models.DateTimeField(default=timezone.now, db_index=True)
+    client_created_at = models.DateTimeField(null=True, blank=True)
+    server_accepted_at = models.DateTimeField(null=True, blank=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -223,3 +212,80 @@ class CreditorPayment(models.Model):
             f"Payment - {self.creditor.name}: "
             f"{self.amount} ({self.payment_method})"
         )
+
+
+class CreditorPaymentReversal(models.Model):
+    """Immutable ledger entry reversing all or part of a creditor payment."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    payment = models.ForeignKey(
+        CreditorPayment,
+        on_delete=models.PROTECT,
+        related_name="reversals",
+    )
+    original_payment_reference = models.CharField(max_length=150)
+    reference = models.CharField(max_length=40, unique=True)
+    client_event_id = models.UUIDField(unique=True)
+    amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.01"))],
+    )
+    reason = models.TextField()
+    reversed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="creditor_payment_reversals",
+    )
+    occurred_at = models.DateTimeField(default=timezone.now, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-occurred_at", "-id"]
+        indexes = [
+            models.Index(fields=["payment", "occurred_at"]),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(amount__gt=0),
+                name="creditor_payment_reversal_positive",
+            ),
+        ]
+
+
+def net_payment_total(payments):
+    """Sum payments after subtracting their recorded partial reversals."""
+    decimal_field = DecimalField(max_digits=12, decimal_places=2)
+    reversal_totals = (
+        CreditorPaymentReversal.objects.filter(payment_id=OuterRef("pk"))
+        .values("payment_id")
+        .annotate(total=Sum("amount"))
+        .values("total")[:1]
+    )
+    reversed_amount = Coalesce(
+        Subquery(reversal_totals, output_field=decimal_field),
+        Value(Decimal("0.00"), output_field=decimal_field),
+        output_field=decimal_field,
+    )
+    return (
+        payments.annotate(_reversed_amount=reversed_amount)
+        .aggregate(total=Sum(F("amount") - F("_reversed_amount")))["total"]
+        or Decimal("0.00")
+    )
+
+
+def net_outstanding_balance(transactions, payments):
+    charges = transactions.filter(
+        transaction_type__in=[
+            CreditTransaction.TransactionType.CREDIT_SALE,
+            CreditTransaction.TransactionType.DEBIT_ADJUSTMENT,
+            CreditTransaction.TransactionType.STOCK_TRANSFER,
+        ]
+    ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+    credits = transactions.filter(
+        transaction_type__in=[
+            CreditTransaction.TransactionType.CREDIT_ADJUSTMENT,
+            CreditTransaction.TransactionType.SALE_RETURN,
+        ]
+    ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+    return charges - credits - net_payment_total(payments)

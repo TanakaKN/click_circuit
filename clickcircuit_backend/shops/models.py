@@ -1,8 +1,10 @@
 
 import uuid
+from datetime import time
 
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 
 class Shop(models.Model):
@@ -51,6 +53,14 @@ class Shop(models.Model):
         choices=SyncInterval.choices,
         default=SyncInterval.INSTANT,
     )
+    operating_hours_enabled = models.BooleanField(default=False)
+    opening_time = models.TimeField(default=time(8, 0))
+    closing_time = models.TimeField(default=time(18, 0))
+    operating_days = models.JSONField(default=list)
+    business_timezone = models.CharField(
+        max_length=64,
+        default=settings.TIME_ZONE,
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -59,6 +69,161 @@ class Shop(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.code})"
+
+
+class ShopClosureRequest(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+        CANCELLED = "cancelled", "Cancelled"
+        RESTORED = "restored", "Restored"
+        DELETED = "deleted", "Deleted"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    shop = models.ForeignKey(
+        Shop,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="closure_requests",
+    )
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="shop_closure_requests",
+    )
+    shop_id_snapshot = models.CharField(max_length=36, blank=True)
+    shop_name_snapshot = models.CharField(max_length=200, blank=True)
+    shop_code_snapshot = models.CharField(max_length=50, blank=True)
+    shop_owner_username_snapshot = models.CharField(max_length=150, blank=True)
+    requested_by_username_snapshot = models.CharField(max_length=150, blank=True)
+    reason = models.TextField()
+    status = models.CharField(
+        max_length=16,
+        choices=Status.choices,
+        default=Status.PENDING,
+    )
+    requested_at = models.DateTimeField(auto_now_add=True)
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="decided_shop_closures",
+    )
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decision_reason = models.TextField(blank=True)
+    scheduled_deletion_at = models.DateTimeField(null=True, blank=True)
+    restored_at = models.DateTimeField(null=True, blank=True)
+    restored_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="restored_shop_closures",
+    )
+    restoration_reason = models.TextField(blank=True)
+    deletion_completed_at = models.DateTimeField(null=True, blank=True)
+    deletion_attempt_count = models.PositiveIntegerField(default=0)
+    deletion_last_attempt_at = models.DateTimeField(null=True, blank=True)
+    deletion_last_failure_category = models.CharField(max_length=32, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-requested_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["shop"],
+                condition=models.Q(status="pending"),
+                name="one_pending_closure_per_shop",
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if self.shop_id:
+            if not self.shop_id_snapshot:
+                self.shop_id_snapshot = str(self.shop_id)
+            if not self.shop_name_snapshot:
+                self.shop_name_snapshot = self.shop.name
+            if not self.shop_code_snapshot:
+                self.shop_code_snapshot = self.shop.code
+            if not self.shop_owner_username_snapshot:
+                self.shop_owner_username_snapshot = self.shop.owner.username
+        if self.requested_by_id and not self.requested_by_username_snapshot:
+            self.requested_by_username_snapshot = self.requested_by.username
+        super().save(*args, **kwargs)
+
+
+class ShopLifecycleEvent(models.Model):
+    class EventType(models.TextChoices):
+        REQUESTED = "requested", "Requested"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+        CANCELLED = "cancelled", "Cancelled"
+        RESTORED = "restored", "Restored"
+        DELETED = "deleted", "Deleted"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    request_id = models.CharField(max_length=36, db_index=True)
+    shop_id = models.CharField(max_length=36, db_index=True)
+    shop_name = models.CharField(max_length=200)
+    shop_code = models.CharField(max_length=50)
+    event_type = models.CharField(max_length=16, choices=EventType.choices)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="shop_lifecycle_events",
+    )
+    actor_username_snapshot = models.CharField(max_length=150, blank=True)
+    reason = models.TextField(blank=True)
+    details = models.JSONField(default=dict, blank=True)
+    occurred_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ["occurred_at", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["request_id", "event_type"],
+                name="unique_shop_lifecycle_event",
+            ),
+        ]
+
+
+class ShopDeletionTombstone(models.Model):
+    request_id = models.CharField(max_length=36, primary_key=True)
+    deleted_at = models.DateTimeField(default=timezone.now)
+
+
+class ShopResetAudit(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    shop = models.ForeignKey(
+        Shop,
+        on_delete=models.PROTECT,
+        related_name="reset_audits",
+    )
+    performed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="shop_reset_audits",
+    )
+    performed_by_username = models.CharField(max_length=150)
+    request_id = models.UUIDField(unique=True)
+    reset_at = models.DateTimeField(auto_now_add=True)
+    summary = models.JSONField(default=dict)
+
+    def save(self, *args, **kwargs):
+        if self.pk and ShopResetAudit.objects.filter(pk=self.pk).exists():
+            raise ValueError("Shop reset audit records are immutable.")
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError("Shop reset audit records are immutable.")
+
+    def __str__(self):
+        return f"Reset for {self.shop_id} by {self.performed_by_username}"
 
 
 class Branch(models.Model):
@@ -291,6 +456,10 @@ class DeletedShopArchive(models.Model):
 
     original_created_at = models.DateTimeField(null=True, blank=True)
     deleted_at = models.DateTimeField(auto_now_add=True)
+    closure_request_id = models.CharField(max_length=36, blank=True)
+    deactivation_approved_at = models.DateTimeField(null=True, blank=True)
+    scheduled_deletion_at = models.DateTimeField(null=True, blank=True)
+    permanently_deleted_at = models.DateTimeField(null=True, blank=True)
     deleted_by_username = models.CharField(max_length=150)
     deletion_reason = models.TextField()
 

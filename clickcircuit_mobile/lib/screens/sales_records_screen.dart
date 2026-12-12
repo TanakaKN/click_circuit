@@ -280,9 +280,23 @@ class _SalesRecordsScreenState extends State<SalesRecordsScreen> {
                 ),
               ],
             ),
-            Text(
-              '${sale['branch_name'] ?? ''} · ${_when(sale['occurred_at'])}',
-            ),
+            Text('${sale['branch_name'] ?? ''}'),
+            if (sale['client_created_at'] != null)
+              Text(
+                'Device time (unverified): '
+                '${_when(sale['client_created_at'])}',
+              ),
+            if (sale['server_accepted_at'] != null)
+              Text(
+                'Accepted by server: '
+                '${_when(sale['server_accepted_at'])}',
+              ),
+            if (sale['client_created_at'] == null &&
+                sale['server_accepted_at'] == null)
+              Text(
+                'Legacy recorded time (source unknown): '
+                '${_when(sale['occurred_at'])}',
+              ),
             Text('Sold by ${sale['cashier'] ?? 'Unknown'}$creditorSuffix'),
             const SizedBox(height: 8),
             for (final item in items)

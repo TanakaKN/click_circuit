@@ -3,6 +3,7 @@ from django.contrib.auth import authenticate, get_user_model
 from rest_framework import serializers
 
 from shops.models import Branch, BranchStaffAssignment, Shop
+from shops.operating_hours import shop_access_denial
 
 
 User = get_user_model()
@@ -40,6 +41,10 @@ class LoginSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 "This account is inactive. Contact your administrator."
             )
+
+        denial = shop_access_denial(user)
+        if denial:
+            raise serializers.ValidationError(denial)
 
         attrs["user"] = user
         return attrs

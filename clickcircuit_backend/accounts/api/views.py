@@ -645,6 +645,7 @@ class StaffBranchAssignmentView(APIView):
                     User.objects.select_for_update(),
                     pk=user_id,
                     role=User.Role.TELLER,
+                    is_active=True,
                 )
                 destination = get_object_or_404(
                     Branch.objects.select_related("shop"),

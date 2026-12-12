@@ -11,6 +11,7 @@ enum ClickCircuitErrorKind {
   unexpected,
   sessionExpired,
   permissionDenied,
+  syncDeferred,
   validation,
   localStorage,
   transactionUnknown,
@@ -38,7 +39,7 @@ class ClickCircuitErrorHandler {
   static const noInternetMessage =
       'No internet connection. Please check your network and try again.';
   static const serverUnavailableMessage =
-      'The ClickCircuit server is temporarily unavailable. Please try again later.';
+      'The DewlitePOS server is temporarily unavailable. Please try again later.';
   static const timeoutMessage =
       'The connection is taking longer than expected. Please try again.';
   static const unexpectedMessage =
@@ -48,7 +49,7 @@ class ClickCircuitErrorHandler {
   static const permissionDeniedMessage =
       'You are not authorized to perform this action.';
   static const localStorageMessage =
-      'Unable to initialize local storage. Please contact ClickCircuit support.';
+      'Unable to initialize local storage. Please contact DewlitePOS support.';
   static const transactionUnknownMessage =
       'We could not confirm the transaction status. Please verify the transaction before trying again.';
 
@@ -89,6 +90,7 @@ class ClickCircuitErrorHandler {
       ClickCircuitErrorKind.validation ||
       ClickCircuitErrorKind.sessionExpired ||
       ClickCircuitErrorKind.permissionDenied ||
+      ClickCircuitErrorKind.syncDeferred ||
       ClickCircuitErrorKind.localStorage => false,
     };
   }
@@ -159,6 +161,17 @@ class ClickCircuitErrorHandler {
         statusCode: statusCode,
       );
     }
+    final decoded = _decodeJson(response.body);
+    if (decoded is Map && decoded['code'] == 'sync_deferred_shop_closed') {
+      final detail = decoded['detail']?.toString();
+      return ClickCircuitException(
+        ClickCircuitErrorKind.syncDeferred,
+        businessMessage: detail == null || detail.isEmpty
+            ? 'Synchronization is deferred because the shop is closed.'
+            : 'Synchronization is deferred because the shop is closed. $detail',
+        statusCode: statusCode,
+      );
+    }
     if (statusCode == 408) {
       return ClickCircuitException(
         ClickCircuitErrorKind.timeout,
@@ -171,7 +184,6 @@ class ClickCircuitErrorHandler {
         statusCode: statusCode,
       );
     }
-    final decoded = _decodeJson(response.body);
     final businessMessage = _collectBusinessMessage(decoded);
     return ClickCircuitException(
       ClickCircuitErrorKind.validation,
@@ -216,6 +228,7 @@ class ClickCircuitErrorHandler {
       ClickCircuitErrorKind.timeout => 'Connection timed out',
       ClickCircuitErrorKind.sessionExpired => 'Session expired',
       ClickCircuitErrorKind.permissionDenied => 'Access denied',
+      ClickCircuitErrorKind.syncDeferred => 'Synchronization deferred',
       ClickCircuitErrorKind.localStorage => 'Local storage unavailable',
       ClickCircuitErrorKind.transactionUnknown => 'Status not confirmed',
       ClickCircuitErrorKind.validation => 'Please check your information',
@@ -227,6 +240,7 @@ class ClickCircuitErrorHandler {
       ClickCircuitErrorKind.timeout => Icons.wifi_off_outlined,
       ClickCircuitErrorKind.sessionExpired => Icons.lock_outline,
       ClickCircuitErrorKind.permissionDenied => Icons.no_accounts_outlined,
+      ClickCircuitErrorKind.syncDeferred => Icons.schedule_outlined,
       ClickCircuitErrorKind.localStorage => Icons.storage_outlined,
       ClickCircuitErrorKind.transactionUnknown => Icons.help_outline,
       ClickCircuitErrorKind.validation => Icons.info_outline,
@@ -279,6 +293,9 @@ class ClickCircuitErrorHandler {
       ClickCircuitErrorKind.timeout => timeoutMessage,
       ClickCircuitErrorKind.sessionExpired => sessionExpiredMessage,
       ClickCircuitErrorKind.permissionDenied => permissionDeniedMessage,
+      ClickCircuitErrorKind.syncDeferred =>
+        businessMessage ??
+            'Synchronization is deferred because the shop is closed.',
       ClickCircuitErrorKind.localStorage => localStorageMessage,
       ClickCircuitErrorKind.transactionUnknown => transactionUnknownMessage,
       ClickCircuitErrorKind.unexpected ||

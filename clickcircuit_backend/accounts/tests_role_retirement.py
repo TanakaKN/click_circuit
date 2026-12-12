@@ -177,6 +177,24 @@ class RoleRetirementApiTests(TestCase):
         )
         self.assertEqual(teller_denied.status_code, 403)
 
+    def test_owner_cannot_reassign_inactive_teller(self):
+        self.teller.is_active = False
+        self.teller.save(update_fields=["is_active"])
+        self.client.force_authenticate(self.owner)
+        response = self.client.patch(
+            f"/api/auth/staff/{self.teller.pk}/branch/",
+            {"branch_id": str(self.other_branch.pk)},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 404)
+        self.assertTrue(
+            BranchStaffAssignment.objects.filter(
+                user=self.teller,
+                branch=self.branch,
+                status=BranchStaffAssignment.Status.ACTIVE,
+            ).exists()
+        )
+
 
 class ShopOwnerBranchDetailsPermissionTests(TestCase):
     def setUp(self):

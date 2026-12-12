@@ -18,7 +18,8 @@ from inventory.serializers import (
     StockAdjustSerializer,
     StockReceiveSerializer,
 )
-from shops.models import BranchStaffAssignment
+from shops.models import Branch, BranchStaffAssignment, Shop
+from shops.operating_hours import transaction_timestamps
 
 
 def _existing_stock_movement(
@@ -86,6 +87,8 @@ def _stock_movement_response(movement, *, already_recorded=False):
                 "quantity_after": str(movement.quantity_after),
                 "performed_by": movement.performed_by.username,
                 "created_at": movement.created_at,
+                "client_created_at": movement.client_created_at,
+                "server_accepted_at": movement.server_accepted_at,
             },
         },
         status=status.HTTP_200_OK if already_recorded else status.HTTP_201_CREATED,
@@ -145,19 +148,22 @@ class ProductAccessMixin:
             )
 
         shop = self.get_user_shop()
-        product = serializer.save(shop=shop)
+        with transaction.atomic():
+            Shop.objects.select_for_update().get(pk=shop.pk)
+            transaction_timestamps(user)
+            product = serializer.save(shop=shop)
 
-        AuditLog.objects.create(
-            actor=user,
-            action="product.created",
-            target_type="Product",
-            target_id=str(product.id),
-            details={
-                "shop_id": str(shop.id),
-                "sku": product.sku,
-                "name": product.name,
-            },
-        )
+            AuditLog.objects.create(
+                actor=user,
+                action="product.created",
+                target_type="Product",
+                target_id=str(product.id),
+                details={
+                    "shop_id": str(shop.id),
+                    "sku": product.sku,
+                    "name": product.name,
+                },
+            )
 
     def perform_update(self, serializer):
         user = self.request.user
@@ -167,19 +173,23 @@ class ProductAccessMixin:
                 "Only the shop owner can edit catalogue products."
             )
 
-        product = serializer.save()
+        shop = serializer.instance.shop
+        with transaction.atomic():
+            Shop.objects.select_for_update().get(pk=shop.pk)
+            transaction_timestamps(user)
+            product = serializer.save()
 
-        AuditLog.objects.create(
-            actor=user,
-            action="product.updated",
-            target_type="Product",
-            target_id=str(product.id),
-            details={
-                "shop_id": str(product.shop_id),
-                "sku": product.sku,
-                "name": product.name,
-            },
-        )
+            AuditLog.objects.create(
+                actor=user,
+                action="product.updated",
+                target_type="Product",
+                target_id=str(product.id),
+                details={
+                    "shop_id": str(product.shop_id),
+                    "sku": product.sku,
+                    "name": product.name,
+                },
+            )
 
 
 class ProductListCreateView(
@@ -228,37 +238,42 @@ class ProductDeactivateView(
 ):
     serializer_class = ProductSerializer
 
+    @retry_sqlite_transaction
     def post(self, request, product_id):
         if request.user.role != "shopowner":
             raise PermissionDenied(
                 "Only the shop owner can deactivate catalogue products."
             )
 
-        product = get_object_or_404(
-            self.get_queryset(),
-            id=product_id,
-        )
-
-        if not product.active:
-            return Response(
-                {"detail": "Product is already inactive."},
-                status=status.HTTP_200_OK,
+        with transaction.atomic():
+            shop = self.get_user_shop()
+            Shop.objects.select_for_update().get(pk=shop.pk)
+            transaction_timestamps(request.user)
+            product = get_object_or_404(
+                self.get_queryset().select_for_update(),
+                id=product_id,
             )
 
-        product.active = False
-        product.save(update_fields=["active", "updated_at"])
+            if not product.active:
+                return Response(
+                    {"detail": "Product is already inactive."},
+                    status=status.HTTP_200_OK,
+                )
 
-        AuditLog.objects.create(
-            actor=request.user,
-            action="product.deactivated",
-            target_type="Product",
-            target_id=str(product.id),
-            details={
-                "shop_id": str(product.shop_id),
-                "sku": product.sku,
-                "name": product.name,
-            },
-        )
+            product.active = False
+            product.save(update_fields=["active", "updated_at"])
+
+            AuditLog.objects.create(
+                actor=request.user,
+                action="product.deactivated",
+                target_type="Product",
+                target_id=str(product.id),
+                details={
+                    "shop_id": str(product.shop_id),
+                    "sku": product.sku,
+                    "name": product.name,
+                },
+            )
 
         return Response(
             {"detail": "Product deactivated successfully."},
@@ -358,6 +373,7 @@ class StockReceiveView(generics.GenericAPIView):
             return _stock_movement_response(existing, already_recorded=True)
 
         with transaction.atomic():
+            Branch.objects.select_for_update().get(pk=branch.pk)
             stock, _ = BranchStock.objects.get_or_create(
                 branch=branch,
                 product=product,
@@ -368,6 +384,11 @@ class StockReceiveView(generics.GenericAPIView):
                 BranchStock.objects
                 .select_for_update()
                 .get(pk=stock.pk)
+            )
+            timestamps = transaction_timestamps(
+                user,
+                serializer.validated_data.get("client_created_at"),
+                branch=branch,
             )
 
             quantity_before = stock.quantity
@@ -386,6 +407,8 @@ class StockReceiveView(generics.GenericAPIView):
                 notes=notes,
                 performed_by=user,
                 client_event_id=event_id,
+                client_created_at=timestamps["client_created_at"],
+                server_accepted_at=timestamps["server_accepted_at"],
             )
 
             AuditLog.objects.create(
@@ -450,6 +473,7 @@ class StockAdjustView(generics.GenericAPIView):
             return _stock_movement_response(existing, already_recorded=True)
 
         with transaction.atomic():
+            Branch.objects.select_for_update().get(pk=branch.pk)
             stock, _ = BranchStock.objects.get_or_create(
                 branch=branch,
                 product=product,
@@ -460,6 +484,11 @@ class StockAdjustView(generics.GenericAPIView):
                 BranchStock.objects
                 .select_for_update()
                 .get(pk=stock.pk)
+            )
+            timestamps = transaction_timestamps(
+                request.user,
+                data.get("client_created_at"),
+                branch=branch,
             )
 
             quantity_before = stock.quantity
@@ -480,6 +509,8 @@ class StockAdjustView(generics.GenericAPIView):
                 notes=notes,
                 performed_by=request.user,
                 client_event_id=event_id,
+                client_created_at=timestamps["client_created_at"],
+                server_accepted_at=timestamps["server_accepted_at"],
             )
 
             AuditLog.objects.create(

@@ -1,7 +1,7 @@
 from decimal import Decimal
 
+from django.db import transaction
 from django.shortcuts import get_object_or_404
-from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
@@ -11,6 +11,7 @@ from rest_framework.views import APIView
 from accounts.models import AuditLog
 from accounts.sqlite_transactions import retry_sqlite_transaction
 from shops.models import Branch, BranchStaffAssignment, Shop
+from shops.operating_hours import transaction_timestamps
 
 from .models import CashOutCategory, CashOutEntry
 
@@ -120,13 +121,28 @@ class CashOutEntryCreateView(APIView):
 
         event_id = data.get("client_event_id")
         if event_id is not None:
-            existing = CashOutEntry.objects.filter(
-                client_event_id=event_id,
-                shop=shop,
-                branch=branch,
-            ).first()
+            existing = CashOutEntry.objects.filter(client_event_id=event_id).first()
             if existing is not None:
-                return Response({"entry_id": str(existing.id), "detail": "Already synchronized."})
+                if (
+                    existing.shop_id != shop.id
+                    or existing.branch_id != branch.id
+                    or existing.category_id != data["category_id"]
+                    or existing.amount != data["amount"]
+                    or existing.notes != data["notes"]
+                ):
+                    return Response(
+                        {
+                            "detail": (
+                                "This request identifier was already used "
+                                "with different cash-out details."
+                            )
+                        },
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                return Response({
+                    "entry_id": str(existing.id),
+                    "detail": "Already synchronized.",
+                })
 
         category = get_object_or_404(
             CashOutCategory,
@@ -134,35 +150,43 @@ class CashOutEntryCreateView(APIView):
             shop=shop,
             active=True,
         )
-        entry = CashOutEntry.objects.create(
-            client_event_id=event_id,
-            shop=shop,
-            branch=branch,
-            category=category,
-            kind=category.kind,
-            amount=data["amount"],
-            notes=data["notes"],
-            recorded_by=request.user,
-            occurred_at=data.get("client_created_at", timezone.now()),
-        )
-        AuditLog.objects.create(
-            actor=request.user,
-            action=f"cash_out.{entry.kind}.recorded",
-            target_type="CashOutEntry",
-            target_id=str(entry.id),
-            details={
-                "branch_id": str(branch.id),
-                "category_id": str(category.id),
-                "amount": str(entry.amount),
-                "client_event_id": str(event_id) if event_id else None,
-            },
-        )
+        with transaction.atomic():
+            timestamps = transaction_timestamps(
+                request.user,
+                data.get("client_created_at"),
+                branch=branch,
+            )
+            entry = CashOutEntry.objects.create(
+                client_event_id=event_id,
+                shop=shop,
+                branch=branch,
+                category=category,
+                kind=category.kind,
+                amount=data["amount"],
+                notes=data["notes"],
+                recorded_by=request.user,
+                **timestamps,
+            )
+            AuditLog.objects.create(
+                actor=request.user,
+                action=f"cash_out.{entry.kind}.recorded",
+                target_type="CashOutEntry",
+                target_id=str(entry.id),
+                details={
+                    "branch_id": str(branch.id),
+                    "category_id": str(category.id),
+                    "amount": str(entry.amount),
+                    "client_event_id": str(event_id) if event_id else None,
+                },
+            )
         return Response(
             {
                 "entry_id": str(entry.id),
                 "kind": entry.kind,
                 "amount": str(entry.amount),
                 "category": category.name,
+                "client_created_at": entry.client_created_at,
+                "server_accepted_at": entry.server_accepted_at,
             },
             status=status.HTTP_201_CREATED,
         )

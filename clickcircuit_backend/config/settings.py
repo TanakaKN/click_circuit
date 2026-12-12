@@ -8,6 +8,9 @@ load_dotenv(BASE_DIR / ".env")
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY")
 DEBUG = os.environ.get("DJANGO_DEBUG", "False").lower() == "true"
+SHOP_PERMANENT_DELETION_ENABLED = (
+    os.environ.get("SHOP_PERMANENT_DELETION_ENABLED", "false").lower() == "true"
+)
 
 ALLOWED_HOSTS = [
     host.strip()

@@ -458,14 +458,15 @@ class _LoginScreenState extends State<LoginScreen> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const Icon(
-                          Icons.storefront_rounded,
-                          size: 56,
-                          color: primaryBlue,
+                        Image.asset(
+                          'assets/images/dewlitepos_icon.png',
+                          width: 72,
+                          height: 72,
+                          semanticLabel: 'DewlitePOS logo',
                         ),
                         const SizedBox(height: 16),
                         const Text(
-                          'ClickCircuit',
+                          'DewlitePOS',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 28,
@@ -474,7 +475,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                         const SizedBox(height: 6),
                         const Text(
-                          'Business Management System',
+                          'Inventory, Sales & Business Management',
                           textAlign: TextAlign.center,
                           style: TextStyle(color: Colors.grey),
                         ),

@@ -1,5 +1,6 @@
 from inventory.stock_adjustment_history import StockAdjustmentHistoryView
 from inventory.receiving_history import StockReceivingHistoryView
+from inventory.stock_history import ProductStockHistoryView
 from inventory.stock_transfers import (
     StockTransferDetailView,
     StockTransferListCreateView,
@@ -38,6 +39,11 @@ urlpatterns = [
         "products/<uuid:product_id>/",
         ProductDetailView.as_view(),
         name="product-detail",
+    ),
+    path(
+        "products/<uuid:product_id>/stock-history/",
+        ProductStockHistoryView.as_view(),
+        name="product-stock-history",
     ),
     path(
         "products/<uuid:product_id>/deactivate/",

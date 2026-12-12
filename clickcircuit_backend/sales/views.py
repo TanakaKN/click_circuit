@@ -15,6 +15,10 @@ from accounts.sqlite_transactions import retry_sqlite_transaction
 from creditors.models import Creditor, CreditTransaction
 from inventory.models import BranchStock, Product, StockMovement
 from shops.models import Branch, BranchStaffAssignment, Shop
+from shops.operating_hours import (
+    transaction_timestamps,
+    with_trusted_transaction_time,
+)
 
 from .serializers import CheckoutInputSerializer, SaleOutputSerializer
 from .models import Sale, SaleItem
@@ -53,6 +57,24 @@ def _money(value):
     return value.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
+def _checkout_matches_sale(sale, data, branch):
+    existing_items = {
+        str(item.product_id): item.quantity
+        for item in sale.items.all()
+    }
+    requested_items = {
+        str(item["product_id"]): item["quantity"]
+        for item in data["items"]
+    }
+    return (
+        sale.branch_id == branch.id
+        and sale.payment_method == data["payment_method"]
+        and sale.amount_paid == data["amount_paid"]
+        and sale.creditor_id == data.get("creditor_id")
+        and existing_items == requested_items
+    )
+
+
 class CheckoutView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -78,13 +100,25 @@ class CheckoutView(APIView):
             existing_sale = (
                 Sale.objects.filter(
                     client_event_id=client_event_id,
-                    shop=shop,
                 )
                 .select_related("shop", "branch", "cashier", "creditor")
                 .prefetch_related("items")
                 .first()
             )
             if existing_sale is not None:
+                if (
+                    existing_sale.shop_id != shop.id
+                    or not _checkout_matches_sale(existing_sale, data, branch)
+                ):
+                    return Response(
+                        {
+                            "detail": (
+                                "This request identifier was already used "
+                                "with different transaction details."
+                            )
+                        },
+                        status=status.HTTP_409_CONFLICT,
+                    )
                 return Response(
                     {
                         "message": "Sale was already synchronized.",
@@ -197,12 +231,17 @@ class CheckoutView(APIView):
                     )
                 amount_paid = Decimal("0.00")
 
+            timestamps = transaction_timestamps(
+                request.user,
+                data.get("client_created_at"),
+                branch=branch,
+            )
             sale = Sale.objects.create(
                 shop=shop,
                 branch=branch,
                 cashier=request.user,
                 client_event_id=client_event_id,
-                occurred_at=data.get("client_created_at", timezone.now()),
+                **timestamps,
                 payment_method=data["payment_method"],
                 creditor=creditor,
                 subtotal=total,
@@ -236,6 +275,8 @@ class CheckoutView(APIView):
                     reference=sale.receipt_number,
                     notes=f"Sale {sale.receipt_number}",
                     performed_by=request.user,
+                    client_created_at=sale.client_created_at,
+                    server_accepted_at=sale.server_accepted_at,
                 )
 
             credit_transaction = None
@@ -244,6 +285,8 @@ class CheckoutView(APIView):
                     creditor=creditor,
                     branch=branch,
                     occurred_at=sale.occurred_at,
+                    client_created_at=sale.client_created_at,
+                    server_accepted_at=sale.server_accepted_at,
                     transaction_type=CreditTransaction.TransactionType.CREDIT_SALE,
                     amount=total,
                     reference=sale.receipt_number,
@@ -359,15 +402,13 @@ class SalesHistoryView(APIView):
                 return Response({"detail": "You cannot view another branch's sales."}, status=403)
             queryset = Sale.objects.filter(branch=branch)
 
-        queryset = queryset.filter(
+        queryset = with_trusted_transaction_time(queryset).filter(
             status="completed",
-        ).order_by("-occurred_at")
+        ).order_by("-_trusted_transaction_at")
 
         today = timezone.localdate()
 
-        today_sales = queryset.filter(
-            occurred_at__date=today,
-        )
+        today_sales = queryset.filter(_trusted_transaction_at__date=today)
 
         today_total = today_sales.aggregate(
             total=Sum("total"),

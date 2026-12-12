@@ -1,11 +1,11 @@
 {
-    "name": "clickcircuit_mobile",
-    "short_name": "clickcircuit_mobile",
+    "name": "DewlitePOS",
+    "short_name": "DewlitePOS",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#0B1D33",
+    "theme_color": "#0B1D33",
+    "description": "Inventory, Sales & Business Management.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

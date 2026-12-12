@@ -19,13 +19,19 @@ class BranchLicensingScreen extends StatefulWidget {
 }
 
 class _BranchLicensingScreenState extends State<BranchLicensingScreen> {
+  static const _navy = Color(0xFF10283F);
+  static const _teal = Color(0xFF0F766E);
+
   bool loading = true, saving = false;
   String? error;
   Map<String, dynamic> data = {};
   final total = TextEditingController();
   final reason = TextEditingController();
   final approved = TextEditingController();
+  final search = TextEditingController();
   List<dynamic> requests = [];
+  String searchQuery = '';
+  String statusFilter = 'all';
 
   @override
   void initState() {
@@ -38,6 +44,7 @@ class _BranchLicensingScreenState extends State<BranchLicensingScreen> {
     total.dispose();
     reason.dispose();
     approved.dispose();
+    search.dispose();
     super.dispose();
   }
 
@@ -154,138 +161,234 @@ class _BranchLicensingScreenState extends State<BranchLicensingScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          widget.platformAdmin
-              ? 'Branch Expansion Approvals'
-              : 'Branch Allowance & Requests',
-        ),
+    final filteredRequests = requests.whereType<Map>().where((raw) {
+      final item = Map<String, dynamic>.from(raw);
+      final matchesStatus =
+          statusFilter == 'all' || item['status'] == statusFilter;
+      final haystack = [
+        item['shop_name'],
+        item['requested_by'],
+        item['reason'],
+        item['status'],
+      ].join(' ').toLowerCase();
+      return matchesStatus && haystack.contains(searchQuery.toLowerCase());
+    }).toList();
+
+    return Theme(
+      data: Theme.of(context).copyWith(
+        colorScheme: ColorScheme.fromSeed(seedColor: _teal),
+        scaffoldBackgroundColor: const Color(0xFFF4F7FA),
       ),
-      body: RefreshIndicator(
-        onRefresh: refresh,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            if (loading) const LinearProgressIndicator(),
-            if (error != null)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Text(
-                  error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(
+            widget.platformAdmin
+                ? 'Branch expansion approvals'
+                : 'Branch allowance & requests',
+          ),
+        ),
+        body: RefreshIndicator(
+          onRefresh: refresh,
+          child: ListView(
+            padding: const EdgeInsets.all(20),
+            children: [
+              if (loading) const LinearProgressIndicator(),
+              if (error != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    error!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+              if (!widget.platformAdmin) ...[
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Your business branch allowance',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            color: _navy,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          '${data['branch_count'] ?? '—'} of ${data['branch_limit'] ?? '—'} branches used',
+                        ),
+                        const SizedBox(height: 16),
+                        TextField(
+                          controller: total,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Requested total branches',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: reason,
+                          maxLines: 3,
+                          decoration: const InputDecoration(
+                            labelText: 'Reason for expansion',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        FilledButton.icon(
+                          onPressed: saving ? null : submit,
+                          icon: const Icon(Icons.send_outlined),
+                          label: const Text('Request additional branches'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              Text(
+                widget.platformAdmin ? 'Expansion requests' : 'Request history',
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  color: _navy,
+                  fontWeight: FontWeight.bold,
                 ),
               ),
-            if (!widget.platformAdmin) ...[
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+              if (widget.platformAdmin) ...[
+                const SizedBox(height: 12),
+                TextField(
+                  controller: search,
+                  onChanged: (value) => setState(() => searchQuery = value),
+                  decoration: InputDecoration(
+                    labelText: 'Search requests',
+                    hintText: 'Shop, requester or reason',
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: searchQuery.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: 'Clear search',
+                            onPressed: () {
+                              search.clear();
+                              setState(() => searchQuery = '');
+                            },
+                            icon: const Icon(Icons.close),
+                          ),
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
                     children: [
-                      const Text(
-                        'Your business branch allowance',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
+                      for (final status in const [
+                        'all',
+                        'pending',
+                        'approved',
+                        'rejected',
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: Text(
+                              status[0].toUpperCase() + status.substring(1),
+                            ),
+                            selected: statusFilter == status,
+                            onSelected: (_) =>
+                                setState(() => statusFilter = status),
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        '${data['branch_count'] ?? '—'} of ${data['branch_limit'] ?? '—'} branches used',
-                      ),
-                      const SizedBox(height: 16),
-                      TextField(
-                        controller: total,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: 'Requested total branches',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: reason,
-                        maxLines: 3,
-                        decoration: const InputDecoration(
-                          labelText: 'Reason for expansion',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      FilledButton.icon(
-                        onPressed: saving ? null : submit,
-                        icon: const Icon(Icons.send_outlined),
-                        label: const Text('Request additional branches'),
-                      ),
                     ],
                   ),
                 ),
-              ),
-            ],
-            const SizedBox(height: 12),
-            Text(
-              widget.platformAdmin ? 'Expansion requests' : 'Request history',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            if (!loading && requests.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(16),
-                child: Text('No requests yet.'),
-              ),
-            ...requests.whereType<Map>().map((raw) {
-              final item = Map<String, dynamic>.from(raw);
-              final pending = item['status'] == 'pending';
-              return Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '${item['shop_name'] ?? 'Business'} · ${item['status']}',
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      Text(
-                        'Requested total: ${item['requested_limit']} branches',
-                      ),
-                      if ((item['reason'] ?? '').toString().isNotEmpty)
-                        Text('Reason: ${item['reason']}'),
-                      if (widget.platformAdmin && pending) ...[
-                        const SizedBox(height: 10),
-                        TextField(
-                          controller: approved,
-                          keyboardType: TextInputType.number,
-                          decoration: InputDecoration(
-                            labelText:
-                                'Approved total (default ${item['requested_limit']})',
-                            border: const OutlineInputBorder(),
-                          ),
-                        ),
-                        Wrap(
-                          spacing: 8,
+              ],
+              if (!loading && filteredRequests.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(
+                    requests.isEmpty
+                        ? 'No requests yet.'
+                        : 'No requests match this search and status.',
+                  ),
+                ),
+              ...filteredRequests.map((raw) {
+                final item = Map<String, dynamic>.from(raw);
+                final pending = item['status'] == 'pending';
+                return Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
                           children: [
-                            FilledButton(
-                              onPressed: saving
-                                  ? null
-                                  : () => review(item, 'approved'),
-                              child: const Text('Approve'),
+                            Expanded(
+                              child: Text(
+                                '${item['shop_name'] ?? 'Business'}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: _navy,
+                                ),
+                              ),
                             ),
-                            OutlinedButton(
-                              onPressed: saving
-                                  ? null
-                                  : () => review(item, 'rejected'),
-                              child: const Text('Reject'),
+                            Chip(
+                              label: Text(
+                                item['status']?.toString() ?? 'unknown',
+                              ),
                             ),
                           ],
                         ),
+                        Text(
+                          'Requested by: ${item['requested_by'] ?? '—'} · '
+                          '${item['created_at'] ?? 'Date unavailable'}',
+                          style: const TextStyle(color: Color(0xFF667085)),
+                        ),
+                        Text(
+                          'Requested total: ${item['requested_limit']} branches',
+                        ),
+                        if ((item['reason'] ?? '').toString().isNotEmpty)
+                          Text('Reason: ${item['reason']}'),
+                        if (widget.platformAdmin && pending) ...[
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: approved,
+                            keyboardType: TextInputType.number,
+                            decoration: InputDecoration(
+                              labelText:
+                                  'Approved total (default ${item['requested_limit']})',
+                              border: const OutlineInputBorder(),
+                            ),
+                          ),
+                          Wrap(
+                            spacing: 8,
+                            children: [
+                              FilledButton(
+                                onPressed: saving
+                                    ? null
+                                    : () => review(item, 'approved'),
+                                child: const Text('Approve'),
+                              ),
+                              OutlinedButton(
+                                onPressed: saving
+                                    ? null
+                                    : () => review(item, 'rejected'),
+                                child: const Text('Reject'),
+                              ),
+                            ],
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
-                ),
-              );
-            }),
-          ],
+                );
+              }),
+            ],
+          ),
         ),
       ),
     );

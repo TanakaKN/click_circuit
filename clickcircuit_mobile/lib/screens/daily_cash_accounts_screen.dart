@@ -304,11 +304,17 @@ class _TellerCashAccountDetailState extends State<_TellerCashAccountDetail> {
                             ),
                             subtitle: Text(
                               [
-                                record['time']?.toString() ?? '',
+                                if (record['server_accepted_at'] != null)
+                                  'Accepted by server: ${record['server_accepted_at']}',
+                                if (record['client_created_at'] != null)
+                                  'Device time (unverified): ${record['client_created_at']}',
+                                if (record['server_accepted_at'] == null &&
+                                    record['client_created_at'] == null)
+                                  'Legacy recorded time (source unknown): ${record['time'] ?? ''}',
                                 if ((record['description']?.toString() ?? '')
                                     .isNotEmpty)
                                   record['description'].toString(),
-                              ].join(' · '),
+                              ].join('\n'),
                             ),
                             trailing: Text(_amount(record['amount'])),
                           ),
@@ -470,7 +476,16 @@ class _TellerCashAccountDetailState extends State<_TellerCashAccountDetail> {
                                       'Other cash out',
                                 ),
                                 subtitle: Text(
-                                  '${record['time'] ?? ''} · ${record['description'] ?? ''}',
+                                  [
+                                    if (record['server_accepted_at'] != null)
+                                      'Accepted by server: ${record['server_accepted_at']}',
+                                    if (record['client_created_at'] != null)
+                                      'Device time (unverified): ${record['client_created_at']}',
+                                    if (record['server_accepted_at'] == null &&
+                                        record['client_created_at'] == null)
+                                      'Legacy recorded time (source unknown): ${record['time'] ?? ''}',
+                                    record['description']?.toString() ?? '',
+                                  ].where((line) => line.isNotEmpty).join('\n'),
                                 ),
                                 trailing: Text(_amount(record['amount'])),
                               ),

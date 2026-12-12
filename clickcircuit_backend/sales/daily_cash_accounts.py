@@ -12,6 +12,11 @@ from rest_framework.views import APIView
 from accounts.models import User
 from creditors.models import CreditorPayment
 from shops.models import Branch, BranchStaffAssignment, Shop
+from shops.operating_hours import (
+    transaction_time_integrity,
+    transaction_time_source,
+    with_trusted_transaction_time,
+)
 
 from .cash_book_models import CashAdjustment
 from .models import CashOutEntry, Sale
@@ -24,6 +29,18 @@ CENT = Decimal("0.01")
 
 def money(value):
     return str((value or ZERO).quantize(CENT))
+
+
+def _activity_on_date(queryset, selected):
+    legacy_field = (
+        "occurred_at" if queryset.model is CashAdjustment else None
+    )
+    return with_trusted_transaction_time(
+        queryset,
+        legacy_server_time_field=legacy_field,
+    ).filter(
+        _trusted_transaction_at__date=selected,
+    )
 
 
 def parse_period(request):
@@ -99,14 +116,14 @@ def scoped_management(request):
 
 
 def tellers_for_branch(branch_id, selected):
-    activity = Q(pk__in=Sale.objects.filter(
-        branch_id=branch_id, occurred_at__date=selected,
-    ).values("cashier_id")) | Q(pk__in=CashOutEntry.objects.filter(
-        branch_id=branch_id, occurred_at__date=selected,
-    ).values("recorded_by_id")) | Q(pk__in=CreditorPayment.objects.filter(
-        branch_id=branch_id, occurred_at__date=selected,
-    ).values("received_by_id")) | Q(pk__in=CashAdjustment.objects.filter(
-        branch_id=branch_id, occurred_at__date=selected,
+    activity = Q(pk__in=_activity_on_date(Sale.objects.filter(
+        branch_id=branch_id,
+    ), selected).values("cashier_id")) | Q(pk__in=_activity_on_date(
+        CashOutEntry.objects.filter(branch_id=branch_id), selected,
+    ).values("recorded_by_id")) | Q(pk__in=_activity_on_date(
+        CreditorPayment.objects.filter(branch_id=branch_id), selected,
+    ).values("received_by_id")) | Q(pk__in=_activity_on_date(
+        CashAdjustment.objects.filter(branch_id=branch_id), selected,
     ).values("recorded_by_id")) | Q(pk__in=SaleReversal.objects.filter(
         sale__branch_id=branch_id, reversed_at__date=selected,
     ).values("sale__cashier_id"))
@@ -115,9 +132,12 @@ def tellers_for_branch(branch_id, selected):
         branch_assignments__status=BranchStaffAssignment.Status.ACTIVE,
         is_active=True,
     )
-    return User.objects.filter(role=User.Role.TELLER).filter(
-        assigned | activity
-    ).distinct().order_by("first_name", "last_name", "username")
+    return User.objects.filter(
+        role=User.Role.TELLER,
+        is_active=True,
+    ).filter(assigned | activity).distinct().order_by(
+        "first_name", "last_name", "username",
+    )
 
 
 class DailyCashAccountsView(APIView):
@@ -135,13 +155,31 @@ class DailyCashAccountsView(APIView):
                 "branches": [],
                 "tellers": [],
                 "totals": {"cashbox": "0.00", "credit_sales": "0.00"},
+                "transaction_time_integrity": transaction_time_integrity(),
             })
 
-        sales = Sale.objects.filter(
+        transaction_history = (
+            with_trusted_transaction_time(
+                Sale.objects.filter(shop=shop, branch_id__in=branch_ids)
+            ),
+            with_trusted_transaction_time(
+                CashOutEntry.objects.filter(shop=shop, branch_id__in=branch_ids)
+            ),
+            with_trusted_transaction_time(
+                CreditorPayment.objects.filter(
+                    creditor__shop=shop,
+                    branch_id__in=branch_ids,
+                )
+            ),
+            with_trusted_transaction_time(
+                CashAdjustment.objects.filter(branch_id__in=branch_ids),
+                legacy_server_time_field="occurred_at",
+            ),
+        )
+        sales = _activity_on_date(Sale.objects.filter(
             shop=shop,
             branch_id__in=branch_ids,
-            occurred_at__date=selected,
-        )
+        ), selected)
 
         rows = []
         total_cashbox = ZERO
@@ -176,38 +214,34 @@ class DailyCashAccountsView(APIView):
             ).aggregate(total=Sum("total"))["total"] or ZERO
 
             cash_repayments = (
-                CreditorPayment.objects.filter(
+                _activity_on_date(CreditorPayment.objects.filter(
                     creditor__shop=shop,
                     branch=branch,
                     received_by=teller,
                     payment_method=CreditorPayment.PaymentMethod.CASH,
-                    occurred_at__date=selected,
-                ).aggregate(total=Sum("amount"))["total"] or ZERO
+                ), selected).aggregate(total=Sum("amount"))["total"] or ZERO
             )
 
             cash_ins = (
-                CashAdjustment.objects.filter(
+                _activity_on_date(CashAdjustment.objects.filter(
                     branch=branch,
                     recorded_by=teller,
                     direction=CashAdjustment.Direction.IN,
-                    occurred_at__date=selected,
-                ).aggregate(total=Sum("amount"))["total"] or ZERO
+                ), selected).aggregate(total=Sum("amount"))["total"] or ZERO
             )
             cash_out_entries = (
-                CashOutEntry.objects.filter(
+                _activity_on_date(CashOutEntry.objects.filter(
                     shop=shop,
                     branch=branch,
                     recorded_by=teller,
-                    occurred_at__date=selected,
-                ).aggregate(total=Sum("amount"))["total"] or ZERO
+                ), selected).aggregate(total=Sum("amount"))["total"] or ZERO
             )
             cash_adjustments_out = (
-                CashAdjustment.objects.filter(
+                _activity_on_date(CashAdjustment.objects.filter(
                     branch=branch,
                     recorded_by=teller,
                     direction=CashAdjustment.Direction.OUT,
-                    occurred_at__date=selected,
-                ).aggregate(total=Sum("amount"))["total"] or ZERO
+                ), selected).aggregate(total=Sum("amount"))["total"] or ZERO
             )
             cash_refunds = (
                 SaleReversal.objects.filter(
@@ -248,8 +282,9 @@ class DailyCashAccountsView(APIView):
                 status=Sale.Status.COMPLETED,
                 reversal__isnull=True,
             ).aggregate(total=Sum("total"))["total"] or ZERO
-            branch_outs = CashOutEntry.objects.filter(
-                shop=shop, branch=branch, occurred_at__date=selected,
+            branch_outs = _activity_on_date(
+                CashOutEntry.objects.filter(shop=shop, branch=branch),
+                selected,
             )
             expenses = branch_outs.filter(kind="expense").aggregate(total=Sum("amount"))["total"] or ZERO
             drawings = branch_outs.filter(kind="drawing").aggregate(total=Sum("amount"))["total"] or ZERO
@@ -270,6 +305,9 @@ class DailyCashAccountsView(APIView):
                 "cashbox": money(total_cashbox),
                 "credit_sales": money(total_credit),
             },
+            "transaction_time_integrity": transaction_time_integrity(
+                *transaction_history
+            ),
         })
 
 
@@ -293,12 +331,41 @@ class TellerCashAccountDetailView(APIView):
 
         branch_ids = [teller_branch.id]
 
-        sales = Sale.objects.filter(
+        transaction_history = (
+            with_trusted_transaction_time(
+                Sale.objects.filter(
+                    shop=shop,
+                    branch_id__in=branch_ids,
+                    cashier=teller,
+                )
+            ),
+            with_trusted_transaction_time(
+                CashOutEntry.objects.filter(
+                    shop=shop,
+                    branch_id__in=branch_ids,
+                    recorded_by=teller,
+                )
+            ),
+            with_trusted_transaction_time(
+                CreditorPayment.objects.filter(
+                    creditor__shop=shop,
+                    branch_id__in=branch_ids,
+                    received_by=teller,
+                )
+            ),
+            with_trusted_transaction_time(
+                CashAdjustment.objects.filter(
+                    branch_id__in=branch_ids,
+                    recorded_by=teller,
+                ),
+                legacy_server_time_field="occurred_at",
+            ),
+        )
+        sales = _activity_on_date(Sale.objects.filter(
             shop=shop,
             branch_id__in=branch_ids,
             cashier=teller,
-            occurred_at__date=selected,
-        )
+        ), selected)
         cash_sale_rows = sales.filter(
             payment_method=Sale.PaymentMethod.CASH,
             status=Sale.Status.COMPLETED,
@@ -313,36 +380,35 @@ class TellerCashAccountDetailView(APIView):
             status=Sale.Status.COMPLETED,
             reversal__isnull=True,
         ).aggregate(total=Sum("total"))["total"] or ZERO
-        repayments = (
-            CreditorPayment.objects.filter(
+        repayment_rows = _activity_on_date(CreditorPayment.objects.filter(
                 creditor__shop=shop,
                 branch_id__in=branch_ids,
                 received_by=teller,
                 payment_method=CreditorPayment.PaymentMethod.CASH,
-                occurred_at__date=selected,
-            ).aggregate(total=Sum("amount"))["total"] or ZERO
+            ), selected)
+        repayments = (
+            repayment_rows.aggregate(total=Sum("amount"))["total"] or ZERO
         )
-        adjustment_ins = (
-            CashAdjustment.objects.filter(
+        adjustment_in_rows = _activity_on_date(CashAdjustment.objects.filter(
                 branch_id__in=branch_ids,
                 recorded_by=teller,
                 direction=CashAdjustment.Direction.IN,
-                occurred_at__date=selected,
-            ).aggregate(total=Sum("amount"))["total"] or ZERO
+            ), selected)
+        adjustment_ins = (
+            adjustment_in_rows.aggregate(total=Sum("amount"))["total"] or ZERO
         )
 
         expenses = ZERO
         drawings = ZERO
         breakdown = []
         categories = (
-            CashOutEntry.objects.filter(
+            _activity_on_date(CashOutEntry.objects.filter(
                 shop=shop,
                 branch_id__in=branch_ids,
                 recorded_by=teller,
-                occurred_at__date=selected,
-            )
+            ), selected)
             .select_related("category")
-            .order_by("occurred_at")
+            .order_by("_trusted_transaction_at")
         )
         for entry in categories:
             amount = entry.amount
@@ -351,7 +417,32 @@ class TellerCashAccountDetailView(APIView):
             elif entry.kind == "drawing":
                 drawings += amount
             breakdown.append({
-                "time": timezone.localtime(entry.occurred_at).strftime("%H:%M"),
+                "time": timezone.localtime(
+                    entry._trusted_transaction_at
+                ).strftime("%H:%M"),
+                "created_at": entry._trusted_transaction_at.isoformat(),
+                "occurred_at": entry.occurred_at.isoformat(),
+                "client_created_at": (
+                    entry.client_created_at.isoformat()
+                    if entry.client_created_at else None
+                ),
+                "server_accepted_at": (
+                    entry.server_accepted_at.isoformat()
+                    if entry.server_accepted_at else None
+                ),
+                "timestamp_source": transaction_time_source(
+                    entry.client_created_at,
+                    entry.server_accepted_at,
+                    entry._trusted_transaction_at
+                    if entry.server_accepted_at is None
+                    and entry._trusted_transaction_source
+                    == "server_recorded_fallback"
+                    else None,
+                    legacy_server_recorded=(
+                        entry._trusted_transaction_source
+                        == "legacy_server_recorded"
+                    ),
+                ),
                 "category": entry.kind.title(),
                 "reason": entry.category.name,
                 "description": entry.notes,
@@ -359,17 +450,41 @@ class TellerCashAccountDetailView(APIView):
             })
 
         adjustment_out_entries = (
-            CashAdjustment.objects.filter(
+            _activity_on_date(CashAdjustment.objects.filter(
                 branch_id__in=branch_ids,
                 recorded_by=teller,
                 direction=CashAdjustment.Direction.OUT,
-                occurred_at__date=selected,
-            ).select_related("branch")
-            .order_by("occurred_at")
+            ), selected).select_related("branch")
+            .order_by("_trusted_transaction_at")
         )
         for entry in adjustment_out_entries:
             breakdown.append({
-                "time": timezone.localtime(entry.occurred_at).strftime("%H:%M"),
+                "time": timezone.localtime(
+                    entry._trusted_transaction_at
+                ).strftime("%H:%M"),
+                "created_at": entry._trusted_transaction_at.isoformat(),
+                "occurred_at": entry.occurred_at.isoformat(),
+                "client_created_at": (
+                    entry.client_created_at.isoformat()
+                    if entry.client_created_at else None
+                ),
+                "server_accepted_at": (
+                    entry.server_accepted_at.isoformat()
+                    if entry.server_accepted_at else None
+                ),
+                "timestamp_source": transaction_time_source(
+                    entry.client_created_at,
+                    entry.server_accepted_at,
+                    entry._trusted_transaction_at
+                    if entry.server_accepted_at is None
+                    and entry._trusted_transaction_source
+                    == "server_recorded_fallback"
+                    else None,
+                    legacy_server_recorded=(
+                        entry._trusted_transaction_source
+                        == "legacy_server_recorded"
+                    ),
+                ),
                 "category": "Other cash out",
                 "reason": entry.reason,
                 "description": entry.reason,
@@ -430,5 +545,15 @@ class TellerCashAccountDetailView(APIView):
                 "expected_cashbox": money(cashbox),
                 "credit_sales": money(credit_sales),
             },
+            "transaction_time_integrity": transaction_time_integrity(
+                *transaction_history
+            ),
             "cash_out_breakdown": breakdown,
+            "transaction_time_integrity": transaction_time_integrity(
+                sales,
+                repayment_rows,
+                adjustment_in_rows,
+                categories,
+                adjustment_out_entries,
+            ),
         })

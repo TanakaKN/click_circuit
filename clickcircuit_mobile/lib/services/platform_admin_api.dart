@@ -333,6 +333,10 @@ class PlatformAdminApi {
   static Future<Map<String, dynamic>> getShops({required String token}) =>
       _get('/api/shops/', token: token);
 
+  static Future<Map<String, dynamic>> getDashboardSummary({
+    required String token,
+  }) => _get('/api/shops/admin/dashboard-summary/', token: token);
+
   static Future<Map<String, dynamic>> getOwners({required String token}) =>
       _get('/api/shops/owners/', token: token);
 
@@ -531,6 +535,26 @@ class PlatformAdminApi {
   static Future<Map<String, dynamic>> getBranchStock({required String token}) =>
       _get('/api/inventory/stock/', token: token);
 
+  static Future<Map<String, dynamic>> getProductStockHistory({
+    required String token,
+    required String productId,
+    int limit = 50,
+    int offset = 0,
+    String? branchId,
+  }) {
+    final query = Uri(
+      queryParameters: {
+        'limit': '$limit',
+        'offset': '$offset',
+        if (branchId != null && branchId.isNotEmpty) 'branch_id': branchId,
+      },
+    ).query;
+    return _get(
+      '/api/inventory/products/$productId/stock-history/?$query',
+      token: token,
+    );
+  }
+
   static Future<Map<String, dynamic>> getBusinessSalesReport({
     required String token,
     required String startDate,
@@ -561,6 +585,99 @@ class PlatformAdminApi {
     '/api/shops/owners/sync-settings/',
     token: token,
     body: {'sync_interval': interval},
+  );
+
+  static Future<Map<String, dynamic>> updateOperatingHours({
+    required String token,
+    required bool enabled,
+    required String openingTime,
+    required String closingTime,
+    required List<int> operatingDays,
+    required String businessTimezone,
+  }) => _patch(
+    '/api/shops/owners/sync-settings/',
+    token: token,
+    body: {
+      'operating_hours_enabled': enabled,
+      'opening_time': openingTime,
+      'closing_time': closingTime,
+      'operating_days': operatingDays,
+      'business_timezone': businessTimezone,
+    },
+  );
+
+  static Future<Map<String, dynamic>> getOwnerClosureRequest({
+    required String token,
+  }) => _get('/api/shops/owners/closure-request/', token: token);
+
+  static Future<Map<String, dynamic>> createOwnerClosureRequest({
+    required String token,
+    required String reason,
+  }) => _post(
+    '/api/shops/owners/closure-request/',
+    token: token,
+    body: {'reason': reason},
+  );
+
+  static Future<Map<String, dynamic>> cancelOwnerClosureRequest({
+    required String token,
+  }) => _patch(
+    '/api/shops/owners/closure-request/',
+    token: token,
+    body: {'action': 'cancel'},
+  );
+
+  static Future<Map<String, dynamic>> resetShopOperationalData({
+    required String token,
+    required String currentPassword,
+    required String confirmation,
+    required String requestId,
+  }) => _post(
+    '/api/shops/owners/reset/',
+    token: token,
+    body: {
+      'current_password': currentPassword,
+      'confirmation': confirmation,
+      'request_id': requestId,
+    },
+  );
+
+  static Future<Map<String, dynamic>> getPendingClosureRequests({
+    required String token,
+  }) => _get('/api/shops/admin/closure-requests/', token: token);
+
+  static Future<Map<String, dynamic>> getClosureRequests({
+    required String token,
+    String status = 'all',
+    String search = '',
+  }) {
+    final query = Uri(
+      queryParameters: {
+        'status': status,
+        if (search.trim().isNotEmpty) 'search': search.trim(),
+      },
+    ).query;
+    return _get('/api/shops/admin/closure-requests/?$query', token: token);
+  }
+
+  static Future<Map<String, dynamic>> decideClosureRequest({
+    required String token,
+    required String requestId,
+    required String decision,
+    required String reason,
+  }) => _post(
+    '/api/shops/admin/closure-requests/$requestId/decision/',
+    token: token,
+    body: {'decision': decision, 'reason': reason},
+  );
+
+  static Future<Map<String, dynamic>> permanentlyDeleteShop({
+    required String token,
+    required String requestId,
+  }) => _post(
+    '/api/shops/admin/closure-requests/$requestId/permanent-delete/',
+    token: token,
+    body: {},
   );
 
   static Future<Map<String, dynamic>> getCashOutCategories({

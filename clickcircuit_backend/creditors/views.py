@@ -1,7 +1,9 @@
 
+import uuid
 from decimal import Decimal
 
 from django.db import transaction
+from django.db.models import Sum
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
@@ -17,15 +19,23 @@ from creditors.models import (
     Creditor,
     CreditTransaction,
     CreditorPayment,
+    CreditorPaymentReversal,
 )
 from creditors.serializers import (
     CreditorCreateSerializer,
     CreditorUpdateSerializer,
     CreditSaleInputSerializer,
     CreditorPaymentInputSerializer,
+    CreditorPaymentReversalInputSerializer,
     CreditorBalanceAdjustmentInputSerializer,
 )
+from sales.cash_book_models import CashAdjustment
 from shops.models import Branch, BranchStaffAssignment, Shop
+from shops.operating_hours import (
+    transaction_timestamps,
+    transaction_time_source,
+    with_trusted_transaction_time,
+)
 
 
 def get_user_shop_context(user):
@@ -80,6 +90,46 @@ def get_account_payload(creditor):
         "active": creditor.active,
         "created_at": creditor.created_at,
         "updated_at": creditor.updated_at,
+    }
+
+
+def get_payment_history_payload(payment):
+    reversals = list(payment.reversals.all())
+    reversed_amount = sum(
+        (reversal.amount for reversal in reversals),
+        Decimal("0.00"),
+    )
+    return {
+        "id": str(payment.id),
+        "amount": str(payment.amount),
+        "branch_id": str(payment.branch_id),
+        "branch_name": payment.branch.name,
+        "payment_method": payment.payment_method,
+        "receipt_reference": payment.receipt_reference,
+        "notes": payment.notes,
+        "received_by": payment.received_by.username,
+        "created_at": payment.server_accepted_at or payment.created_at,
+        "occurred_at": payment.occurred_at,
+        "client_created_at": payment.client_created_at,
+        "server_accepted_at": payment.server_accepted_at,
+        "timestamp_source": transaction_time_source(
+            payment.client_created_at,
+            payment.server_accepted_at,
+            payment.created_at if payment.server_accepted_at is None else None,
+        ),
+        "reversed_amount": str(reversed_amount),
+        "remaining_reversible_amount": str(payment.amount - reversed_amount),
+        "reversals": [
+            {
+                "id": str(reversal.id),
+                "reference": reversal.reference,
+                "amount": str(reversal.amount),
+                "reason": reversal.reason,
+                "reversed_by": reversal.reversed_by.username,
+                "created_at": reversal.occurred_at,
+            }
+            for reversal in reversals
+        ],
     }
 
 
@@ -188,13 +238,17 @@ class CreditorAccountDetailView(APIView):
     def get(self, request, creditor_id):
         creditor = self.get_creditor(request, creditor_id)
 
-        transactions = creditor.transactions.select_related(
-            "branch", "recorded_by", "stock_transfer"
-        ).prefetch_related("stock_transfer__items").order_by("-occurred_at")
+        transactions = with_trusted_transaction_time(
+            creditor.transactions.select_related(
+                "branch", "recorded_by", "stock_transfer"
+            ).prefetch_related("stock_transfer__items")
+        ).order_by("-_trusted_transaction_at")
 
-        payments = creditor.payments.select_related(
-            "branch", "received_by"
-        ).order_by("-occurred_at")
+        payments = with_trusted_transaction_time(
+            creditor.payments.select_related(
+                "branch", "received_by"
+            ).prefetch_related("reversals__reversed_by")
+        ).order_by("-_trusted_transaction_at")
 
         return Response({
             "creditor": get_account_payload(creditor),
@@ -209,7 +263,17 @@ class CreditorAccountDetailView(APIView):
                     "reference": item.reference,
                     "description": item.description,
                     "recorded_by": item.recorded_by.username,
-                    "created_at": item.occurred_at,
+                    "created_at": item._trusted_transaction_at,
+                    "occurred_at": item.occurred_at,
+                    "client_created_at": item.client_created_at,
+                    "server_accepted_at": item.server_accepted_at,
+                    "timestamp_source": transaction_time_source(
+                        item.client_created_at,
+                        item.server_accepted_at,
+                        item.created_at
+                        if item.server_accepted_at is None
+                        else None,
+                    ),
                     "stock_transfer": (
                         {
                             "reference": item.stock_transfer.reference,
@@ -244,20 +308,7 @@ class CreditorAccountDetailView(APIView):
                 }
                 for item in transactions
             ],
-            "payments": [
-                {
-                    "id": str(item.id),
-                    "amount": str(item.amount),
-                    "branch_id": str(item.branch_id),
-                    "branch_name": item.branch.name,
-                    "payment_method": item.payment_method,
-                    "receipt_reference": item.receipt_reference,
-                    "notes": item.notes,
-                    "received_by": item.received_by.username,
-                    "created_at": item.occurred_at,
-                }
-                for item in payments
-            ],
+            "payments": [get_payment_history_payload(item) for item in payments],
         })
 
     @retry_sqlite_transaction
@@ -412,6 +463,7 @@ class CreditSaleCreateView(APIView):
         )
 
         with transaction.atomic():
+            timestamps = transaction_timestamps(request.user)
             creditor = get_object_or_404(
                 Creditor.objects.select_for_update(),
                 id=data["creditor_id"],
@@ -448,6 +500,7 @@ class CreditSaleCreateView(APIView):
                 reference=data.get("reference", ""),
                 description=data.get("description", ""),
                 recorded_by=request.user,
+                **timestamps,
             )
 
             AuditLog.objects.create(
@@ -501,6 +554,7 @@ class CreditorBalanceAdjustmentView(APIView):
         )
 
         with transaction.atomic():
+            timestamps = transaction_timestamps(request.user)
             creditor = get_object_or_404(
                 Creditor.objects.select_for_update(),
                 id=creditor_id,
@@ -541,6 +595,7 @@ class CreditorBalanceAdjustmentView(APIView):
                 reference=data.get("reference", ""),
                 description=data["reason"].strip(),
                 recorded_by=request.user,
+                **timestamps,
             )
             outstanding_after = creditor.outstanding_balance
 
@@ -592,10 +647,27 @@ class CreditorPaymentCreateView(APIView):
         if client_event_id is not None:
             existing_payment = CreditorPayment.objects.filter(
                 client_event_id=client_event_id,
-                creditor__shop=shop,
-                branch=branch,
             ).select_related("creditor").first()
             if existing_payment is not None:
+                if (
+                    existing_payment.creditor.shop_id != shop.id
+                    or existing_payment.branch_id != branch.id
+                    or existing_payment.creditor_id != data["creditor_id"]
+                    or existing_payment.amount != data["amount"]
+                    or existing_payment.payment_method != data["payment_method"]
+                    or existing_payment.receipt_reference
+                    != data.get("receipt_reference", "")
+                    or existing_payment.notes != data.get("notes", "")
+                ):
+                    return Response(
+                        {
+                            "detail": (
+                                "This request identifier was already used "
+                                "with different payment details."
+                            )
+                        },
+                        status=status.HTTP_409_CONFLICT,
+                    )
                 return Response(
                     {
                         "message": "Payment was already synchronized.",
@@ -616,10 +688,15 @@ class CreditorPaymentCreateView(APIView):
             outstanding = creditor.outstanding_balance
             amount = data["amount"]
 
+            timestamps = transaction_timestamps(
+                request.user,
+                data.get("client_created_at"),
+                branch=branch,
+            )
             payment = CreditorPayment.objects.create(
                 creditor=creditor,
                 client_event_id=client_event_id,
-                occurred_at=data.get("client_created_at", timezone.now()),
+                **timestamps,
                 branch=branch,
                 amount=amount,
                 payment_method=data["payment_method"],
@@ -650,9 +727,146 @@ class CreditorPaymentCreateView(APIView):
             {
                 "message": "Creditor payment recorded successfully.",
                 "payment_id": str(payment.id),
+                "client_created_at": payment.client_created_at,
+                "server_accepted_at": payment.server_accepted_at,
                 "amount_applied_to_debt": str(min(amount, max(outstanding, Decimal("0.00")))),
                 "customer_credit_after": str(max(Decimal("0.00"), amount - outstanding)),
                 "creditor": get_account_payload(creditor),
             },
             status=status.HTTP_201_CREATED,
         )
+
+
+class CreditorPaymentReverseView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @retry_sqlite_transaction
+    def post(self, request, payment_id):
+        if request.user.role != "shopowner":
+            raise PermissionDenied(
+                "Only the shop owner can reverse creditor payments."
+            )
+        shop, _assigned_branch = get_user_shop_context(request.user)
+        serializer = CreditorPaymentReversalInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        with transaction.atomic():
+            payment = get_object_or_404(
+                CreditorPayment.objects.select_for_update().select_related(
+                    "creditor", "branch"
+                ),
+                id=payment_id,
+                creditor__shop=shop,
+            )
+            replay = CreditorPaymentReversal.objects.filter(
+                client_event_id=data["client_event_id"],
+            ).select_related("payment__creditor").first()
+            if replay is not None:
+                if replay.payment_id != payment.id:
+                    return Response(
+                        {"detail": "This request identifier was used for another payment."},
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                if (
+                    replay.amount != data["amount"]
+                    or replay.reason != data["reason"]
+                ):
+                    return Response(
+                        {"detail": "This request identifier was already used with different reversal details."},
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                return Response(
+                    {
+                        "message": "Payment reversal was already recorded.",
+                        "reversal": self._payload(replay),
+                        "creditor": get_account_payload(payment.creditor),
+                    },
+                    status=status.HTTP_200_OK,
+                )
+
+            creditor = Creditor.objects.select_for_update().get(
+                pk=payment.creditor_id, shop=shop,
+            )
+            already_reversed = (
+                payment.reversals.aggregate(total=Sum("amount"))["total"]
+                or Decimal("0.00")
+            )
+            remaining = payment.amount - already_reversed
+            amount = data["amount"]
+            if amount > remaining:
+                return Response(
+                    {
+                        "detail": "The reversal exceeds the payment's remaining reversible amount.",
+                        "remaining_reversible_amount": str(remaining),
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            now = transaction_timestamps(
+                request.user,
+                branch=payment.branch,
+            )["server_accepted_at"]
+            reversal = CreditorPaymentReversal.objects.create(
+                payment=payment,
+                original_payment_reference=(
+                    payment.receipt_reference or str(payment.id)
+                ),
+                reference=f"CPR-{uuid.uuid4().hex[:16].upper()}",
+                client_event_id=data["client_event_id"],
+                amount=amount,
+                reason=data["reason"],
+                reversed_by=request.user,
+                occurred_at=now,
+            )
+            if payment.payment_method == CreditorPayment.PaymentMethod.CASH:
+                CashAdjustment.objects.create(
+                    branch=payment.branch,
+                    direction=CashAdjustment.Direction.OUT,
+                    amount=amount,
+                    reason=f"Creditor payment reversal {reversal.reference}",
+                    recorded_by=request.user,
+                    occurred_at=now,
+                    server_accepted_at=now,
+                )
+            AuditLog.objects.create(
+                actor=request.user,
+                action="creditor.payment_reversed",
+                target_type="CreditorPaymentReversal",
+                target_id=str(reversal.id),
+                details={
+                    "shop_id": str(shop.id),
+                    "creditor_id": str(creditor.id),
+                    "branch_id": str(payment.branch_id),
+                    "original_payment_id": str(payment.id),
+                    "original_payment_reference": (
+                        payment.receipt_reference or str(payment.id)
+                    ),
+                    "reversal_reference": reversal.reference,
+                    "amount_reversed": str(amount),
+                    "remaining_reversible_amount": str(remaining - amount),
+                    "reason": reversal.reason,
+                },
+            )
+
+        return Response(
+            {
+                "message": "Creditor payment reversal recorded.",
+                "reversal": self._payload(reversal),
+                "creditor": get_account_payload(creditor),
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+    @staticmethod
+    def _payload(reversal):
+        return {
+            "id": str(reversal.id),
+            "reference": reversal.reference,
+            "payment_id": str(reversal.payment_id),
+            "original_payment_reference": reversal.original_payment_reference,
+            "amount": str(reversal.amount),
+            "reason": reversal.reason,
+            "reversed_by": reversal.reversed_by.username,
+            "created_at": reversal.occurred_at,
+        }

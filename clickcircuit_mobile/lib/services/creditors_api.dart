@@ -313,4 +313,23 @@ class CreditorsApi {
       body: body,
     );
   }
+
+  static Future<Map<String, dynamic>> reversePayment({
+    required String token,
+    required String paymentId,
+    required String amount,
+    required String reason,
+    required String clientEventId,
+  }) {
+    return _request(
+      method: 'POST',
+      path: '/api/creditors/payments/$paymentId/reverse/',
+      token: token,
+      body: {
+        'amount': amount.trim(),
+        'reason': reason.trim(),
+        'client_event_id': clientEventId,
+      },
+    );
+  }
 }
