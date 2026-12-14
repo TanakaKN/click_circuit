@@ -6,6 +6,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:unified_esc_pos_printer/unified_esc_pos_printer.dart';
 
 import '../services/printer_service.dart';
+import '../services/printer_management.dart';
 
 class PrinterSettingsScreen extends StatefulWidget {
   const PrinterSettingsScreen({super.key});
@@ -23,26 +24,39 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
   bool _scanning = false;
   bool _busy = false;
   String? _error;
-  PrinterDevice? _savedDevice;
   PrinterDevice? _selectedDevice;
   List<PrinterDevice> _devices = [];
 
   @override
   void initState() {
     super.initState();
-    _loadSavedDevice();
+    _loadPrinters();
   }
 
-  Future<void> _loadSavedDevice() async {
-    final device = await PrinterService.savedDevice();
-    if (mounted) setState(() => _savedDevice = device);
+  Future<void> _loadPrinters() async {
+    try {
+      await PrinterService.controller.load();
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = ClickCircuitErrorHandler.message(error));
+      }
+    }
   }
 
   Future<bool> _requestBluetoothPermissions() async {
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      final status = await Permission.bluetooth.request();
+      if (status.isGranted || status.isLimited) return true;
+      setState(
+        () => _error =
+            'Allow Bluetooth access in iOS Settings to use a BLE printer.',
+      );
+      return false;
+    }
     if (defaultTargetPlatform != TargetPlatform.android) {
       setState(
         () => _error =
-            'Bluetooth printer discovery is available on Android devices.',
+            'Bluetooth printer management is available on Android and BLE is available on iOS.',
       );
       return false;
     }
@@ -98,7 +112,7 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
     try {
       if (!await _requestBluetoothPermissions()) return;
       await PrinterService.connect(device);
-      await _loadSavedDevice();
+      if (mounted) setState(() => _selectedDevice = device);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Printer connected and saved.')),
@@ -106,7 +120,11 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
       }
     } catch (error) {
       if (mounted) {
-        setState(() => _error = ClickCircuitErrorHandler.message(error));
+        setState(
+          () => _error = error is PrinterLimitReachedException
+              ? 'You can save a maximum of five printers. Delete one before adding another.'
+              : ClickCircuitErrorHandler.message(error),
+        );
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -114,7 +132,11 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
   }
 
   Future<void> _testPrinter() async {
-    final device = _selectedDevice ?? _savedDevice;
+    final saved = PrinterService.controller.printers;
+    final device =
+        _selectedDevice ??
+        PrinterService.connectedDevice ??
+        (saved.isEmpty ? null : saved.first.toDevice());
     if (device == null) {
       setState(
         () => _error = 'Connect a printer before printing a test receipt.',
@@ -142,13 +164,70 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
     }
   }
 
-  Future<void> _forgetPrinter() async {
-    await PrinterService.clearSavedDevice();
-    if (mounted) {
-      setState(() {
-        _savedDevice = null;
-        _selectedDevice = null;
-      });
+  Future<void> _connectSaved(SavedBluetoothPrinter printer) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      if (!await _requestBluetoothPermissions()) return;
+      await PrinterService.connectSavedPrinter(printer.id);
+      if (mounted) setState(() => _selectedDevice = printer.toDevice());
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = ClickCircuitErrorHandler.message(error));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _disconnect() async {
+    try {
+      await PrinterService.disconnect();
+      if (mounted) {
+        setState(() {
+          _selectedDevice = null;
+          _error = null;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = ClickCircuitErrorHandler.message(error));
+      }
+    }
+  }
+
+  Future<void> _delete(SavedBluetoothPrinter printer) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete saved printer?'),
+        content: Text('Remove ${printer.name} from this device?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await PrinterService.deleteSavedPrinter(printer.id);
+      if (mounted && _selectedDevice != null) {
+        final selected = SavedBluetoothPrinter.fromDevice(_selectedDevice!);
+        if (selected.id == printer.id) setState(() => _selectedDevice = null);
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = ClickCircuitErrorHandler.message(error));
+      }
     }
   }
 
@@ -164,109 +243,210 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
         backgroundColor: Colors.white,
         foregroundColor: _ink,
       ),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            if (_savedDevice != null)
-              Card(
-                elevation: 0,
-                child: ListTile(
-                  leading: const Icon(Icons.print_outlined, color: _green),
-                  title: Text(_savedDevice!.name),
-                  subtitle: Text(
-                    '${_connectionLabel(_savedDevice!)} • Saved printer',
-                  ),
-                  trailing: IconButton(
-                    tooltip: 'Forget printer',
-                    onPressed: _busy ? null : _forgetPrinter,
-                    icon: const Icon(Icons.link_off),
-                  ),
-                ),
-              )
-            else
-              const Card(
-                elevation: 0,
-                child: ListTile(
-                  leading: Icon(Icons.print_disabled_outlined),
-                  title: Text('No printer connected'),
-                  subtitle: Text('Search for a nearby ESC/POS printer.'),
-                ),
-              ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 10,
-              runSpacing: 8,
+      body: AnimatedBuilder(
+        animation: PrinterService.controller,
+        builder: (context, _) {
+          final controller = PrinterService.controller;
+          final savedPrinters = controller.printers;
+          final activeId = controller.activePrinterId;
+          final savedIds = savedPrinters.map((printer) => printer.id).toSet();
+          final activePrinters = savedPrinters.where(
+            (printer) => printer.id == activeId,
+          );
+          final activeName = activePrinters.isEmpty
+              ? 'Printer'
+              : activePrinters.first.name;
+          return SafeArea(
+            child: ListView(
+              padding: const EdgeInsets.all(16),
               children: [
-                FilledButton.icon(
-                  onPressed: _scanning || _busy ? null : _scan,
-                  icon: _scanning
-                      ? const SizedBox.square(
-                          dimension: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.bluetooth_searching),
-                  label: Text(_scanning ? 'Searching' : 'Search printers'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: _busy ? null : _testPrinter,
-                  icon: const Icon(Icons.receipt_long_outlined),
-                  label: const Text('Print test'),
-                ),
-              ],
-            ),
-            if (_error != null) ...[
-              const SizedBox(height: 12),
-              Text(_error!, style: const TextStyle(color: _red)),
-              if (_error!.contains('Android settings'))
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: openAppSettings,
-                    icon: const Icon(Icons.settings_outlined),
-                    label: const Text('Open app settings'),
-                  ),
-                ),
-            ],
-            if (_devices.isNotEmpty) ...[
-              const SizedBox(height: 20),
-              const Text(
-                'Available printers',
-                style: TextStyle(
-                  color: _ink,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 17,
-                ),
-              ),
-              const SizedBox(height: 8),
-              ..._devices.map((device) {
-                final selected = identical(device, _selectedDevice);
-                return Card(
+                Card(
                   elevation: 0,
                   child: ListTile(
                     leading: Icon(
-                      device is BluetoothPrinterDevice
-                          ? Icons.bluetooth
-                          : Icons.bluetooth_connected,
-                      color: selected ? _green : _blue,
+                      activeId == null
+                          ? Icons.print_disabled_outlined
+                          : Icons.print_outlined,
+                      color: activeId == null ? _ink : _green,
                     ),
-                    title: Text(device.name),
-                    subtitle: Text(_connectionLabel(device)),
-                    trailing: selected
-                        ? const Icon(Icons.check_circle, color: _green)
+                    title: Text(
+                      'Saved printers (${savedPrinters.length}/${PrinterController.maximumPrinters})',
+                    ),
+                    subtitle: Text(
+                      activeId == null
+                          ? 'No printer connected. Printing is optional.'
+                          : 'Connected: $activeName',
+                    ),
+                    trailing: activeId == null
+                        ? null
                         : IconButton(
-                            tooltip: 'Connect printer',
-                            onPressed: _busy ? null : () => _connect(device),
-                            icon: const Icon(Icons.link),
+                            tooltip: 'Disconnect printer',
+                            onPressed: _busy ? null : _disconnect,
+                            icon: const Icon(Icons.link_off),
                           ),
-                    onTap: _busy ? null : () => _connect(device),
                   ),
-                );
-              }),
-            ],
-          ],
-        ),
+                ),
+                if (savedPrinters.isEmpty)
+                  const Card(
+                    elevation: 0,
+                    child: ListTile(
+                      leading: Icon(Icons.info_outline),
+                      title: Text('No saved printers'),
+                      subtitle: Text(
+                        'Add a Bluetooth printer to reconnect after login.',
+                      ),
+                    ),
+                  )
+                else ...[
+                  const SizedBox(height: 8),
+                  ...savedPrinters.map((printer) {
+                    final isActive = printer.id == activeId;
+                    final lastSuccess = printer.lastSuccessfulConnection;
+                    return Card(
+                      elevation: 0,
+                      child: ListTile(
+                        leading: Icon(
+                          isActive
+                              ? Icons.bluetooth_connected
+                              : Icons.bluetooth,
+                          color: isActive ? _green : _blue,
+                        ),
+                        title: Text(printer.name),
+                        subtitle: Text(
+                          '${printer.type == 'bluetooth' ? 'Bluetooth Classic' : 'Bluetooth LE'}'
+                          ' • ${printer.identifier}\n'
+                          '${isActive ? 'Connected' : 'Saved'}'
+                          '${lastSuccess == null ? '' : ' • Last connected ${_formatTime(lastSuccess)}'}',
+                        ),
+                        isThreeLine: true,
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (!isActive)
+                              IconButton(
+                                tooltip: 'Connect printer',
+                                onPressed: _busy
+                                    ? null
+                                    : () => _connectSaved(printer),
+                                icon: const Icon(Icons.link),
+                              ),
+                            IconButton(
+                              tooltip: 'Delete printer',
+                              onPressed: _busy ? null : () => _delete(printer),
+                              icon: const Icon(
+                                Icons.delete_outline,
+                                color: _red,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }),
+                ],
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed:
+                          _scanning ||
+                              _busy ||
+                              savedPrinters.length >=
+                                  PrinterController.maximumPrinters
+                          ? null
+                          : _scan,
+                      icon: _scanning
+                          ? const SizedBox.square(
+                              dimension: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.bluetooth_searching),
+                      label: Text(
+                        _scanning
+                            ? 'Searching'
+                            : savedPrinters.length >=
+                                  PrinterController.maximumPrinters
+                            ? 'Printer limit reached'
+                            : 'Add printer',
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _busy ? null : _testPrinter,
+                      icon: const Icon(Icons.receipt_long_outlined),
+                      label: const Text('Print test'),
+                    ),
+                  ],
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 12),
+                  Text(_error!, style: const TextStyle(color: _red)),
+                  if (_error!.contains('settings'))
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: openAppSettings,
+                        icon: const Icon(Icons.settings_outlined),
+                        label: const Text('Open app settings'),
+                      ),
+                    ),
+                ],
+                if (_devices.isNotEmpty) ...[
+                  const SizedBox(height: 20),
+                  const Text(
+                    'Available printers',
+                    style: TextStyle(
+                      color: _ink,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 17,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  ..._devices.map((device) {
+                    final savedId = SavedBluetoothPrinter.fromDevice(device).id;
+                    if (savedIds.contains(savedId)) {
+                      return const SizedBox.shrink();
+                    }
+                    final selected = savedId == activeId;
+                    return Card(
+                      elevation: 0,
+                      child: ListTile(
+                        leading: Icon(
+                          device is BluetoothPrinterDevice
+                              ? Icons.bluetooth
+                              : Icons.bluetooth_connected,
+                          color: selected ? _green : _blue,
+                        ),
+                        title: Text(device.name),
+                        subtitle: Text(_connectionLabel(device)),
+                        trailing: selected
+                            ? const Icon(Icons.check_circle, color: _green)
+                            : IconButton(
+                                tooltip: 'Connect printer',
+                                onPressed: _busy
+                                    ? null
+                                    : () => _connect(device),
+                                icon: const Icon(Icons.link),
+                              ),
+                        onTap: _busy ? null : () => _connect(device),
+                      ),
+                    );
+                  }),
+                ],
+              ],
+            ),
+          );
+        },
       ),
     );
+  }
+
+  String _formatTime(DateTime time) {
+    final local = time.toLocal();
+    return '${local.day.toString().padLeft(2, '0')}/'
+        '${local.month.toString().padLeft(2, '0')}/'
+        '${local.year} ${local.hour.toString().padLeft(2, '0')}:'
+        '${local.minute.toString().padLeft(2, '0')}';
   }
 }

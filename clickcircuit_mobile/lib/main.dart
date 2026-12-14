@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show DartPluginRegistrant;
 
 import 'package:flutter/foundation.dart';
@@ -8,6 +9,7 @@ import 'services/app_error_handler.dart';
 import 'services/local_auth_service.dart';
 import 'services/offline_store.dart';
 import 'screens/login_screen.dart';
+import 'services/printer_service.dart';
 import 'services/transaction_sync_service.dart';
 
 @pragma('vm:entry-point')
@@ -33,8 +35,18 @@ void syncTaskDispatcher() {
   });
 }
 
+class _PrinterLifecycleObserver with WidgetsBindingObserver {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(PrinterService.reconnectOnResume());
+    }
+  }
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  WidgetsBinding.instance.addObserver(_PrinterLifecycleObserver());
   ErrorWidget.builder = (_) => const Material(
     child: Center(
       child: Padding(
@@ -57,6 +69,15 @@ Future<void> main() async {
     localStorageUnavailable = true;
     ClickCircuitErrorHandler.log(
       'local storage initialization failed',
+      error,
+      stackTrace: stackTrace,
+    );
+  }
+  try {
+    await PrinterService.initialize();
+  } catch (error, stackTrace) {
+    ClickCircuitErrorHandler.log(
+      'saved printer settings could not be loaded',
       error,
       stackTrace: stackTrace,
     );

@@ -1,14 +1,87 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:unified_esc_pos_printer/unified_esc_pos_printer.dart';
 
 import 'app_error_handler.dart';
 import 'platform_admin_api.dart';
+import 'printer_management.dart';
+
+class ReceiptDispatcher {
+  const ReceiptDispatcher._();
+
+  static Future<T> submitAndDispatch<T>({
+    required Future<T> Function() submitTransaction,
+    required bool Function() printerConnected,
+    required Future<void> Function(T result) printReceipt,
+    required void Function(String message) notify,
+    required String Function(T result) transactionStatus,
+  }) async {
+    final result = await submitTransaction();
+    try {
+      final connected = printerConnected();
+      final status = transactionStatus(result);
+      if (connected) notify(status);
+      dispatch(
+        connected: connected,
+        printReceipt: () => printReceipt(result),
+        notify: notify,
+        transactionStatus: status,
+      );
+    } catch (error, stackTrace) {
+      ClickCircuitErrorHandler.log(
+        'receipt dispatch could not start after transaction',
+        error,
+        stackTrace: stackTrace,
+      );
+    }
+    return result;
+  }
+
+  static void dispatch({
+    required bool connected,
+    required Future<void> Function() printReceipt,
+    required void Function(String message) notify,
+    required String transactionStatus,
+  }) {
+    if (!connected) {
+      notify('$transactionStatus. No printer connected.');
+      return;
+    }
+    unawaited(() async {
+      try {
+        await printReceipt();
+        notify('$transactionStatus. Receipt printed.');
+      } catch (error) {
+        ClickCircuitErrorHandler.log(
+          'receipt printing failed after transaction',
+          error,
+        );
+        notify('$transactionStatus, but receipt printing failed.');
+      }
+    }());
+  }
+}
 
 class PrinterService {
   PrinterService._();
 
   static final PrinterManager _manager = PrinterManager();
+  static final PrinterController controller = PrinterController(
+    SharedPreferencesPrinterPersistence(),
+    _UnifiedPrinterDriver(_manager),
+  );
+  static StreamSubscription<PrinterConnectionState>? _connectionSubscription;
+  static VoidCallback? _noPrinterNotification;
+
+  static Future<void> initialize() async {
+    _connectionSubscription ??= _manager.stateStream.listen((_) {
+      controller.refreshConnectionState();
+      if (!_manager.isConnected) unawaited(reconnectOnResume());
+    });
+    await controller.load();
+  }
 
   static Future<List<PrinterDevice>> scan() {
     return _manager.scanPrinters(
@@ -17,38 +90,86 @@ class PrinterService {
     );
   }
 
-  static Future<void> connect(PrinterDevice device) async {
-    await _manager.connect(device);
-    await _saveDevice(device);
-  }
+  static Future<void> connect(PrinterDevice device) =>
+      controller.connectAndSave(device);
 
-  static Future<void> disconnect() => _manager.disconnect();
+  static Future<void> disconnect() => controller.disconnect();
+
+  static bool get isConnected => _manager.isConnected;
+
+  static PrinterDevice? get connectedDevice => _manager.connectedDevice;
+
+  static void printAfterTransaction({
+    required Future<void> Function() printReceipt,
+    required void Function(String message) notify,
+    required String transactionStatus,
+  }) {
+    ReceiptDispatcher.dispatch(
+      connected: isConnected,
+      printReceipt: printReceipt,
+      notify: notify,
+      transactionStatus: transactionStatus,
+    );
+  }
 
   static Future<PrinterDevice?> savedDevice() async {
-    final preferences = await SharedPreferences.getInstance();
-    final type = preferences.getString('printer_type');
-    final name = preferences.getString('printer_name') ?? 'Receipt printer';
-    if (type == 'bluetooth') {
-      final address = preferences.getString('printer_address');
-      if (address != null && address.isNotEmpty) {
-        return BluetoothPrinterDevice(name: name, address: address);
-      }
-    } else if (type == 'ble') {
-      final deviceId = preferences.getString('printer_device_id');
-      if (deviceId != null && deviceId.isNotEmpty) {
-        return BlePrinterDevice(name: name, deviceId: deviceId);
-      }
-    }
-    return null;
+    await controller.load();
+    final id = controller.lastConnectedPrinterId;
+    final printer = controller.printers.where((item) => item.id == id);
+    return printer.isNotEmpty
+        ? printer.first.toDevice()
+        : controller.printers.isEmpty
+        ? null
+        : controller.printers.first.toDevice();
   }
 
-  static Future<void> clearSavedDevice() async {
-    final preferences = await SharedPreferences.getInstance();
-    await preferences.remove('printer_type');
-    await preferences.remove('printer_name');
-    await preferences.remove('printer_address');
-    await preferences.remove('printer_device_id');
-    await disconnect();
+  static Future<void> clearSavedDevice() => controller.clearAll();
+
+  static Future<void> deleteSavedPrinter(String id) => controller.delete(id);
+
+  static Future<void> connectSavedPrinter(String id) =>
+      controller.connectSaved(id);
+
+  static void startAfterLogin({required VoidCallback onNoPrinter}) {
+    _noPrinterNotification = onNoPrinter;
+    unawaited(
+      controller.startAfterLogin(onAllFailed: onNoPrinter).catchError((
+        Object error,
+        StackTrace stackTrace,
+      ) {
+        ClickCircuitErrorHandler.log(
+          'automatic printer reconnection failed',
+          error,
+          stackTrace: stackTrace,
+        );
+      }),
+    );
+  }
+
+  static Future<void> signOut() async {
+    try {
+      await controller.signOut();
+    } catch (error, stackTrace) {
+      ClickCircuitErrorHandler.log(
+        'printer reconnection cancellation during logout failed',
+        error,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
+  static Future<void> reconnectOnResume() async {
+    final notify = _noPrinterNotification;
+    if (notify == null) return;
+    try {
+      await controller.reconnectOnResume(onAllFailed: notify);
+    } catch (error, stackTrace) {
+      ClickCircuitErrorHandler.log(
+        'printer reconnection after app resume failed',
+        error,
+        stackTrace: stackTrace,
+      );
+    }
   }
 
   static Future<Map<String, String>> _receiptSettings(
@@ -184,7 +305,6 @@ class PrinterService {
     ticket.cut();
     await _manager.printTicket(ticket);
     await _manager.waitWriteComplete();
-    await disconnect();
   }
 
   static Future<void> printSaleReceipt({
@@ -201,55 +321,46 @@ class PrinterService {
     String? token,
     String? branchId,
   }) async {
-    final device = await savedDevice();
-    if (device == null) throw StateError('No receipt printer is configured.');
+    if (!isConnected) throw StateError('No receipt printer is connected.');
     final config = await _receiptSettings(token, branchId);
-    await _manager.connect(device);
-    try {
-      final ticket = await Ticket.create(PaperSize.mm58);
-      _header(ticket, config, branchName);
-      final isCredit = paymentMethod.toLowerCase() == 'credit';
-      ticket.text(
-        isCredit ? 'CREDIT SALE' : 'CASH SALE',
-        align: PrintAlign.center,
-        style: const PrintTextStyle(bold: true),
-      );
-      ticket.text('Receipt: $receiptNumber');
-      if (tellerName != null && tellerName.isNotEmpty) {
-        ticket.text('Teller: $tellerName');
-      }
-      ticket.separator();
-      for (final item in items) {
-        final name = item['product_name']?.toString() ?? 'Product';
-        final quantity = item['quantity']?.toString() ?? '1';
-        ticket.text('$name  x $quantity', maxCharsPerLine: 32);
-        ticket.text(
-          'Total: ${_money(item['line_total'])}',
-          maxCharsPerLine: 32,
-        );
-      }
-      ticket.separator();
-      ticket.text(
-        'TOTAL COST: ${_money(total)}',
-        style: const PrintTextStyle(bold: true),
-      );
-      if (isCredit) {
-        ticket.text('Creditor: ${customerName ?? 'Unknown'}');
-        ticket.text(
-          updatedOwingBalance == null
-              ? 'Updated balance: Pending sync'
-              : 'Updated balance: ${_signedBalance(updatedOwingBalance)}',
-        );
-      } else {
-        ticket.text('Amount paid: ${_money(amountPaid)}');
-        ticket.text('Change: ${_money(changeGiven)}');
-      }
-      _footer(ticket, config);
-      await _manager.printTicket(ticket);
-      await _manager.waitWriteComplete();
-    } finally {
-      await disconnect();
+    final ticket = await Ticket.create(PaperSize.mm58);
+    _header(ticket, config, branchName);
+    final isCredit = paymentMethod.toLowerCase() == 'credit';
+    ticket.text(
+      isCredit ? 'CREDIT SALE' : 'CASH SALE',
+      align: PrintAlign.center,
+      style: const PrintTextStyle(bold: true),
+    );
+    ticket.text('Receipt: $receiptNumber');
+    if (tellerName != null && tellerName.isNotEmpty) {
+      ticket.text('Teller: $tellerName');
     }
+    ticket.separator();
+    for (final item in items) {
+      final name = item['product_name']?.toString() ?? 'Product';
+      final quantity = item['quantity']?.toString() ?? '1';
+      ticket.text('$name  x $quantity', maxCharsPerLine: 32);
+      ticket.text('Total: ${_money(item['line_total'])}', maxCharsPerLine: 32);
+    }
+    ticket.separator();
+    ticket.text(
+      'TOTAL COST: ${_money(total)}',
+      style: const PrintTextStyle(bold: true),
+    );
+    if (isCredit) {
+      ticket.text('Creditor: ${customerName ?? 'Unknown'}');
+      ticket.text(
+        updatedOwingBalance == null
+            ? 'Updated balance: Pending sync'
+            : 'Updated balance: ${_signedBalance(updatedOwingBalance)}',
+      );
+    } else {
+      ticket.text('Amount paid: ${_money(amountPaid)}');
+      ticket.text('Change: ${_money(changeGiven)}');
+    }
+    _footer(ticket, config);
+    await _manager.printTicket(ticket);
+    await _manager.waitWriteComplete();
   }
 
   static Future<void> printCreditorPaymentReceipt({
@@ -264,49 +375,57 @@ class PrinterService {
     String? token,
     String? branchId,
   }) async {
-    final device = await savedDevice();
-    if (device == null) throw StateError('No receipt printer is configured.');
+    if (!isConnected) throw StateError('No receipt printer is connected.');
     final config = await _receiptSettings(token, branchId);
-    await _manager.connect(device);
-    try {
-      final ticket = await Ticket.create(PaperSize.mm58);
-      _header(ticket, config, branchName);
-      ticket.text(
-        'CREDITOR REPAYMENT',
-        align: PrintAlign.center,
-        style: const PrintTextStyle(bold: true),
-      );
-      ticket.text('Receipt: $receiptReference');
-      if (tellerName != null && tellerName.isNotEmpty) {
-        ticket.text('Teller: $tellerName');
-      }
-      ticket.text('Creditor: $creditorName');
-      ticket.text('Method: ${paymentMethod.toUpperCase()}');
-      ticket.separator();
-      ticket.text(
-        'Amount received: ${_money(amount)}',
-        style: const PrintTextStyle(bold: true),
-      );
-      ticket.text(paymentBalanceLabel(balance, estimated: balanceEstimated));
-      _footer(ticket, config);
-      await _manager.printTicket(ticket);
-      await _manager.waitWriteComplete();
-    } finally {
-      await disconnect();
+    final ticket = await Ticket.create(PaperSize.mm58);
+    _header(ticket, config, branchName);
+    ticket.text(
+      'CREDITOR REPAYMENT',
+      align: PrintAlign.center,
+      style: const PrintTextStyle(bold: true),
+    );
+    ticket.text('Receipt: $receiptReference');
+    if (tellerName != null && tellerName.isNotEmpty) {
+      ticket.text('Teller: $tellerName');
     }
+    ticket.text('Creditor: $creditorName');
+    ticket.text('Method: ${paymentMethod.toUpperCase()}');
+    ticket.separator();
+    ticket.text(
+      'Amount received: ${_money(amount)}',
+      style: const PrintTextStyle(bold: true),
+    );
+    ticket.text(paymentBalanceLabel(balance, estimated: balanceEstimated));
+    _footer(ticket, config);
+    await _manager.printTicket(ticket);
+    await _manager.waitWriteComplete();
   }
+}
 
-  static Future<void> _saveDevice(PrinterDevice device) async {
-    final preferences = await SharedPreferences.getInstance();
-    await preferences.setString('printer_name', device.name);
-    if (device is BluetoothPrinterDevice) {
-      await preferences.setString('printer_type', 'bluetooth');
-      await preferences.setString('printer_address', device.address);
-      await preferences.remove('printer_device_id');
-    } else if (device is BlePrinterDevice) {
-      await preferences.setString('printer_type', 'ble');
-      await preferences.setString('printer_device_id', device.deviceId);
-      await preferences.remove('printer_address');
-    }
-  }
+class _UnifiedPrinterDriver implements PrinterConnectionDriver {
+  const _UnifiedPrinterDriver(this.manager);
+
+  final PrinterManager manager;
+
+  @override
+  bool get isConnected => manager.isConnected;
+
+  @override
+  PrinterDevice? get connectedDevice => manager.connectedDevice;
+
+  @override
+  Future<List<PrinterDevice>> scan() => manager.scanPrinters(
+    timeout: const Duration(seconds: 8),
+    types: const {PrinterConnectionType.bluetooth, PrinterConnectionType.ble},
+  );
+
+  @override
+  Future<void> connect(PrinterDevice device, {required Duration timeout}) =>
+      manager.connect(device, timeout: timeout);
+
+  @override
+  Future<void> cancelConnect() => manager.cancelConnectionAttempt();
+
+  @override
+  Future<void> disconnect() => manager.disconnect();
 }

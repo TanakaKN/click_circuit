@@ -34,6 +34,36 @@ replacing its current API architecture.
   branch status and licensing are retained.
 - Android and Flutter visible branding uses DewlitePOS. The Android package
   name/application ID is unchanged.
+- Sale and creditor payment receipt printing is optional and happens after the
+  transaction, without connecting a printer during checkout. Up to five
+  Bluetooth printers are saved locally, can be managed in printer settings,
+  and are tried in last-successful order after login without delaying
+  navigation.
+
+### Bluetooth connection implementation approach
+
+The mobile app retains `unified_esc_pos_printer`'s current receipt and device
+APIs through a small, BSD-licensed in-repository fork. Version 3.4.0 passed a
+timeout to Android Classic without enforcing it and completed iOS BLE
+cancellation before CoreBluetooth confirmed teardown. The local fork closes
+the active Android Classic socket and waits for its connection worker to exit.
+Android BLE and iOS BLE hold timeout/cancellation results until native teardown
+callbacks arrive, so the Dart reconnection loop does not start the next attempt
+while the prior attempt is still active. The app supplies a five-second native
+attempt timeout; operating-system scheduling and teardown callbacks can extend
+wall-clock time beyond five seconds.
+
+The alternative `flutter_esc_pos_bluetooth_universal` 1.0.0 package was
+evaluated, but it is a recent, breaking API replacement and its published
+documentation does not establish the timeout-cancellation guarantees required
+for this retry policy. This app therefore keeps its tested receipt formatting
+and printer APIs rather than migrating printing. Bluetooth Classic printers
+are not supported on iOS by Apple's public APIs; iOS reconnection is limited
+to BLE printers. OS permission prompts and scheduling can take additional
+time. If the OS does not confirm cancellation, the app waits rather than
+starting an overlapping attempt. Background reconnection while the app is
+terminated is not assumed; reconnection runs after login and when the app
+resumes.
 
 ## API changes
 

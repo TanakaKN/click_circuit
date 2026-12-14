@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../services/app_error_handler.dart';
@@ -558,104 +560,107 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
         'receipt_reference': details['reference'] ?? '',
         'notes': details['notes'] ?? '',
       };
-      late Map<String, dynamic> result;
-      var queuedOffline = false;
-      try {
-        result = await CreditorsApi.recordPayment(
-          token: widget.token,
-          creditorId: widget.creditorId,
-          branchId: details['branch_id']!,
-          amount: details['amount']!,
-          paymentMethod: details['payment_method']!,
-          receiptReference: details['reference'] ?? '',
-          notes: details['notes'] ?? '',
-          clientEventId: eventId,
-          clientCreatedAt: paymentPayload['client_created_at']!.toString(),
-        );
-      } catch (error) {
-        if (!_isNetworkError(error)) rethrow;
-        queuedOffline = true;
-        await TransactionSyncService.enqueue(
-          eventType: 'credit_payment',
-          actorUsername: await LocalAuthService.activeUsername() ?? '',
-          payload: paymentPayload,
-          eventId: eventId,
-        );
-        final amount = _number(details['amount']);
-        final balanceAfter = outstanding - amount;
-        final updatedCreditor = <String, dynamic>{
-          ..._creditor,
-          'outstanding_balance': balanceAfter.toStringAsFixed(2),
-          'available_credit': (_number(_creditor['available_credit']) + amount)
-              .toStringAsFixed(2),
-        };
-        final localPayment = <String, dynamic>{
-          '_kind': 'payment',
-          '_sortDate': DateTime.now().toIso8601String(),
-          'created_at': paymentPayload['client_created_at'],
-          'client_created_at': paymentPayload['client_created_at'],
-          'amount': details['amount'],
-          'payment_method': details['payment_method'],
-          'receipt_reference': details['reference']?.isNotEmpty == true
-              ? details['reference']
-              : 'OFF-${eventId.substring(0, 8).toUpperCase()}',
-          'notes': details['notes'] ?? '',
-          'local_pending': true,
-        };
-        setState(() {
-          _creditor = updatedCreditor;
-          _history.insert(0, localPayment);
-        });
-        result = {
-          'message': 'Payment saved offline and is pending sync.',
-          'payment_id': eventId,
-          'creditor': updatedCreditor,
-        };
-        await OfflineStore.saveSnapshot(
-          'creditor-detail:${widget.creditorId}',
-          {'creditor': updatedCreditor, 'history': _history},
-        );
-      }
-
-      final creditor = result['creditor'] is Map
-          ? Map<String, dynamic>.from(result['creditor'] as Map)
-          : <String, dynamic>{};
-      final branch = _branches.firstWhere(
-        (item) => item['id']?.toString() == details['branch_id'],
-        orElse: () => <String, dynamic>{},
-      );
-      String? printError;
-      if (await PrinterService.savedDevice() != null) {
-        try {
-          await PrinterService.printCreditorPaymentReceipt(
-            creditorName: _creditor['name']?.toString() ?? 'Creditor',
-            receiptReference: details['reference']?.trim().isNotEmpty == true
-                ? details['reference']!.trim()
-                : result['payment_id']?.toString() ?? 'Payment',
-            amount: details['amount']!,
-            paymentMethod: details['payment_method']!,
-            branchName: branch['name']?.toString() ?? 'Branch',
-            balance: creditor['outstanding_balance']?.toString(),
-            balanceEstimated: queuedOffline,
-            token: widget.token,
-            branchId: details['branch_id'],
-            tellerName: await LocalAuthService.activeUsername(),
+      final outcome =
+          await ReceiptDispatcher.submitAndDispatch<
+            ({Map<String, dynamic> result, bool queuedOffline})
+          >(
+            submitTransaction: () async {
+              late Map<String, dynamic> result;
+              var queuedOffline = false;
+              try {
+                result = await CreditorsApi.recordPayment(
+                  token: widget.token,
+                  creditorId: widget.creditorId,
+                  branchId: details['branch_id']!,
+                  amount: details['amount']!,
+                  paymentMethod: details['payment_method']!,
+                  receiptReference: details['reference'] ?? '',
+                  notes: details['notes'] ?? '',
+                  clientEventId: eventId,
+                  clientCreatedAt: paymentPayload['client_created_at']!
+                      .toString(),
+                );
+              } catch (error) {
+                if (!_isNetworkError(error)) rethrow;
+                queuedOffline = true;
+                await TransactionSyncService.enqueue(
+                  eventType: 'credit_payment',
+                  actorUsername: await LocalAuthService.activeUsername() ?? '',
+                  payload: paymentPayload,
+                  eventId: eventId,
+                );
+                final amount = _number(details['amount']);
+                final balanceAfter = outstanding - amount;
+                final updatedCreditor = <String, dynamic>{
+                  ..._creditor,
+                  'outstanding_balance': balanceAfter.toStringAsFixed(2),
+                  'available_credit':
+                      (_number(_creditor['available_credit']) + amount)
+                          .toStringAsFixed(2),
+                };
+                final localPayment = <String, dynamic>{
+                  '_kind': 'payment',
+                  '_sortDate': DateTime.now().toIso8601String(),
+                  'created_at': paymentPayload['client_created_at'],
+                  'client_created_at': paymentPayload['client_created_at'],
+                  'amount': details['amount'],
+                  'payment_method': details['payment_method'],
+                  'receipt_reference': details['reference']?.isNotEmpty == true
+                      ? details['reference']
+                      : 'OFF-${eventId.substring(0, 8).toUpperCase()}',
+                  'notes': details['notes'] ?? '',
+                  'local_pending': true,
+                };
+                setState(() {
+                  _creditor = updatedCreditor;
+                  _history.insert(0, localPayment);
+                });
+                result = {
+                  'message': 'Payment saved offline and is pending sync.',
+                  'payment_id': eventId,
+                  'creditor': updatedCreditor,
+                };
+                await OfflineStore.saveSnapshot(
+                  'creditor-detail:${widget.creditorId}',
+                  {'creditor': updatedCreditor, 'history': _history},
+                );
+              }
+              return (result: result, queuedOffline: queuedOffline);
+            },
+            printerConnected: () => PrinterService.isConnected,
+            transactionStatus: (completed) =>
+                completed.result['message']?.toString() ??
+                'Creditor payment recorded successfully.',
+            notify: (message) {
+              if (mounted) _showMessage(message);
+            },
+            printReceipt: (completed) async {
+              final result = completed.result;
+              final creditor = result['creditor'] is Map
+                  ? Map<String, dynamic>.from(result['creditor'] as Map)
+                  : <String, dynamic>{};
+              final branch = _branches.firstWhere(
+                (item) => item['id']?.toString() == details['branch_id'],
+                orElse: () => <String, dynamic>{},
+              );
+              await PrinterService.printCreditorPaymentReceipt(
+                creditorName: _creditor['name']?.toString() ?? 'Creditor',
+                receiptReference:
+                    details['reference']?.trim().isNotEmpty == true
+                    ? details['reference']!.trim()
+                    : result['payment_id']?.toString() ?? 'Payment',
+                amount: details['amount']!,
+                paymentMethod: details['payment_method']!,
+                branchName: branch['name']?.toString() ?? 'Branch',
+                balance: creditor['outstanding_balance']?.toString(),
+                balanceEstimated: completed.queuedOffline,
+                token: widget.token,
+                branchId: details['branch_id'],
+                tellerName: await LocalAuthService.activeUsername(),
+              );
+            },
           );
-        } catch (error) {
-          printError = ClickCircuitErrorHandler.message(error);
-        }
-      }
-
-      if (!queuedOffline) await _loadDetails();
-      if (mounted) {
-        _showMessage(
-          printError == null
-              ? (result['message']?.toString() ??
-                    'Creditor payment recorded successfully.')
-              : 'Payment recorded. Receipt was not printed: $printError',
-          isError: printError != null,
-        );
-      }
+      if (!outcome.queuedOffline) unawaited(_loadDetails());
     } catch (e) {
       _showMessage(_message(e), isError: true);
     } finally {

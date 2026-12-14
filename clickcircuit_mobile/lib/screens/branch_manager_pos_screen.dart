@@ -530,67 +530,6 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
         body['creditor_id'] = _id(_selectedCreditor?['id']);
       }
 
-      late Map<String, dynamic> result;
-      var queuedOffline = await _hasPending('sale');
-      if (!queuedOffline && _paymentMethod == 'credit') {
-        queuedOffline = await _hasPending(
-          'credit_payment',
-          creditorId: _id(_selectedCreditor?['id']),
-        );
-      }
-      if (!queuedOffline) {
-        try {
-          result = await _post('/api/sales/checkout/', body);
-        } catch (error) {
-          if (!_isNetworkError(error)) rethrow;
-          queuedOffline = true;
-        }
-      }
-      if (queuedOffline) {
-        final eventId = body['client_event_id']!.toString();
-        final queuedItems = _cart.entries.map((entry) {
-          final product = _productById(entry.key)!;
-          return <String, dynamic>{
-            'product_id': product.id,
-            'product_name': product.name,
-            'sku': product.sku,
-            'quantity': entry.value,
-            'unit_price': product.unitPrice.toStringAsFixed(2),
-            'line_total': (product.unitPrice * entry.value).toStringAsFixed(2),
-          };
-        }).toList();
-        await TransactionSyncService.enqueue(
-          eventType: 'sale',
-          actorUsername: await LocalAuthService.activeUsername() ?? '',
-          eventId: eventId,
-          payload: body,
-        );
-        await OfflineStore.decrementCachedStock(
-          branchId: widget.branchId,
-          quantities: Map<String, int>.from(_cart),
-        );
-        if (_paymentMethod == 'credit' && _selectedCreditor != null) {
-          await _updateCachedCreditor(_selectedCreditor!, _cartTotal);
-        }
-        final receipt = 'OFF-${eventId.substring(0, 8).toUpperCase()}';
-        result = {
-          'sale': {
-            'receipt_number': receipt,
-            'total': _cartTotal.toStringAsFixed(2),
-            'amount_paid': amountPaid.toStringAsFixed(2),
-            'change_given': (amountPaid - _cartTotal).toStringAsFixed(2),
-            'items': queuedItems,
-          },
-        };
-      }
-
-      if (!mounted) return;
-
-      final receipt =
-          result['receipt_number'] ??
-          _asMap(result['sale'])['receipt_number'] ??
-          'Generated';
-
       final completedTotal = _cartTotal;
       final completedMethod = _paymentMethod;
       final completedCreditor = _selectedCreditor == null
@@ -601,112 +540,189 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
                     'Creditor')
                 .toString();
       final completedPaid = amountPaid;
-      final sale = _asMap(result['sale']);
-      final saleItems = sale['items'] is List
-          ? (sale['items'] as List)
-                .whereType<Map>()
-                .map((item) => Map<String, dynamic>.from(item))
-                .toList()
-          : <Map<String, dynamic>>[];
-      String? printError;
-      if (await PrinterService.savedDevice() != null) {
-        try {
-          await PrinterService.printSaleReceipt(
-            branchName: widget.branchName,
-            branchId: widget.branchId,
-            token: widget.token,
-            tellerName: await LocalAuthService.activeUsername(),
-            updatedOwingBalance: completedMethod == 'credit' && !queuedOffline
-                ? _asMap(
-                        result['creditor'],
-                      )['outstanding_balance']?.toString() ??
-                      _asMap(
-                        sale['creditor'],
-                      )['outstanding_balance']?.toString()
-                : null,
-            receiptNumber: receipt.toString(),
-            paymentMethod: completedMethod,
-            total:
-                sale['total']?.toString() ?? completedTotal.toStringAsFixed(2),
-            items: saleItems,
-            customerName: completedCreditor.isEmpty ? null : completedCreditor,
-            amountPaid:
-                sale['amount_paid']?.toString() ??
-                completedPaid.toStringAsFixed(2),
-            changeGiven:
-                sale['change_given']?.toString() ??
-                (completedPaid - completedTotal).toStringAsFixed(2),
+      final outcome =
+          await ReceiptDispatcher.submitAndDispatch<
+            ({Map<String, dynamic> result, bool queuedOffline})
+          >(
+            submitTransaction: () async {
+              late Map<String, dynamic> result;
+              var queuedOffline = await _hasPending('sale');
+              if (!queuedOffline && completedMethod == 'credit') {
+                queuedOffline = await _hasPending(
+                  'credit_payment',
+                  creditorId: _id(_selectedCreditor?['id']),
+                );
+              }
+              if (!queuedOffline) {
+                try {
+                  result = await _post('/api/sales/checkout/', body);
+                } catch (error) {
+                  if (!_isNetworkError(error)) rethrow;
+                  queuedOffline = true;
+                }
+              }
+              if (queuedOffline) {
+                final eventId = body['client_event_id']!.toString();
+                final queuedItems = _cart.entries.map((entry) {
+                  final product = _productById(entry.key)!;
+                  return <String, dynamic>{
+                    'product_id': product.id,
+                    'product_name': product.name,
+                    'sku': product.sku,
+                    'quantity': entry.value,
+                    'unit_price': product.unitPrice.toStringAsFixed(2),
+                    'line_total': (product.unitPrice * entry.value)
+                        .toStringAsFixed(2),
+                  };
+                }).toList();
+                await TransactionSyncService.enqueue(
+                  eventType: 'sale',
+                  actorUsername: await LocalAuthService.activeUsername() ?? '',
+                  eventId: eventId,
+                  payload: body,
+                );
+                await OfflineStore.decrementCachedStock(
+                  branchId: widget.branchId,
+                  quantities: Map<String, int>.from(_cart),
+                );
+                if (completedMethod == 'credit' && _selectedCreditor != null) {
+                  await _updateCachedCreditor(
+                    _selectedCreditor!,
+                    completedTotal,
+                  );
+                }
+                result = {
+                  'sale': {
+                    'receipt_number':
+                        'OFF-${eventId.substring(0, 8).toUpperCase()}',
+                    'total': completedTotal.toStringAsFixed(2),
+                    'amount_paid': completedPaid.toStringAsFixed(2),
+                    'change_given': (completedPaid - completedTotal)
+                        .toStringAsFixed(2),
+                    'items': queuedItems,
+                  },
+                };
+              }
+              return (result: result, queuedOffline: queuedOffline);
+            },
+            printerConnected: () => PrinterService.isConnected,
+            transactionStatus: (result) => result.queuedOffline
+                ? 'Sale saved offline and pending sync'
+                : 'Sale completed',
+            notify: _message,
+            printReceipt: (completed) async {
+              final result = completed.result;
+              final queuedOffline = completed.queuedOffline;
+              final sale = _asMap(result['sale']);
+              final saleItems = sale['items'] is List
+                  ? (sale['items'] as List)
+                        .whereType<Map>()
+                        .map((item) => Map<String, dynamic>.from(item))
+                        .toList()
+                  : <Map<String, dynamic>>[];
+              final receipt =
+                  result['receipt_number'] ??
+                  sale['receipt_number'] ??
+                  'Generated';
+              await PrinterService.printSaleReceipt(
+                branchName: widget.branchName,
+                branchId: widget.branchId,
+                token: widget.token,
+                tellerName: await LocalAuthService.activeUsername(),
+                updatedOwingBalance:
+                    completedMethod == 'credit' && !queuedOffline
+                    ? _asMap(
+                            result['creditor'],
+                          )['outstanding_balance']?.toString() ??
+                          _asMap(
+                            sale['creditor'],
+                          )['outstanding_balance']?.toString()
+                    : null,
+                receiptNumber: receipt.toString(),
+                paymentMethod: completedMethod,
+                total:
+                    sale['total']?.toString() ??
+                    completedTotal.toStringAsFixed(2),
+                items: saleItems,
+                customerName: completedCreditor.isEmpty
+                    ? null
+                    : completedCreditor,
+                amountPaid:
+                    sale['amount_paid']?.toString() ??
+                    completedPaid.toStringAsFixed(2),
+                changeGiven:
+                    sale['change_given']?.toString() ??
+                    (completedPaid - completedTotal).toStringAsFixed(2),
+              );
+            },
           );
-        } catch (error) {
-          printError = ClickCircuitErrorHandler.message(error);
-        }
-      }
-
-      _clearCart();
-
-      await _loadCatalogue();
+      final result = outcome.result;
+      final queuedOffline = outcome.queuedOffline;
 
       if (!mounted) return;
 
-      await showDialog<void>(
-        context: context,
-        builder: (dialogContext) {
-          return AlertDialog(
-            title: Text(
-              queuedOffline ? 'Sale saved offline' : 'Sale completed',
-            ),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Receipt: $receipt'),
-                if (queuedOffline)
-                  const Text('Pending sync with the shop server.'),
-                const SizedBox(height: 8),
-                Text(
-                  completedMethod == 'credit'
-                      ? 'Payment: CREDIT SALE'
-                      : 'Payment: CASH SALE',
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                if (completedMethod == 'credit') ...[
-                  const SizedBox(height: 6),
-                  Text('Creditor: $completedCreditor'),
-                  const Text('Paid now: USD 0.00'),
-                  Text(
-                    'Charged to credit: '
-                    '${PosFormatters.formatMoney(completedTotal)}',
-                  ),
-                ] else ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    'Cash received: '
-                    '${PosFormatters.formatMoney(completedPaid)}',
-                  ),
-                  Text(
-                    'Change: '
-                    '${PosFormatters.formatMoney(completedPaid - completedTotal)}',
-                  ),
-                ],
-                const SizedBox(height: 8),
-                Text('Total: ${PosFormatters.formatMoney(completedTotal)}'),
-                if (printError != null) ...[
+      final receipt =
+          result['receipt_number'] ??
+          _asMap(result['sale'])['receipt_number'] ??
+          'Generated';
+
+      _clearCart();
+      unawaited(_loadCatalogue(background: true));
+
+      unawaited(
+        showDialog<void>(
+          context: context,
+          builder: (dialogContext) {
+            return AlertDialog(
+              title: Text(
+                queuedOffline ? 'Sale saved offline' : 'Sale completed',
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Receipt: $receipt'),
+                  if (queuedOffline)
+                    const Text('Pending sync with the shop server.'),
                   const SizedBox(height: 8),
                   Text(
-                    'Sale saved, but receipt was not printed: $printError',
-                    style: const TextStyle(color: Color(0xFFB42318)),
+                    completedMethod == 'credit'
+                        ? 'Payment: CREDIT SALE'
+                        : 'Payment: CASH SALE',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
+                  if (completedMethod == 'credit') ...[
+                    const SizedBox(height: 6),
+                    Text('Creditor: $completedCreditor'),
+                    const Text('Paid now: USD 0.00'),
+                    Text(
+                      'Charged to credit: '
+                      '${PosFormatters.formatMoney(completedTotal)}',
+                    ),
+                  ] else ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      'Cash received: '
+                      '${PosFormatters.formatMoney(completedPaid)}',
+                    ),
+                    Text(
+                      'Change: '
+                      '${PosFormatters.formatMoney(completedPaid - completedTotal)}',
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  Text('Total: ${PosFormatters.formatMoney(completedTotal)}'),
                 ],
-              ],
-            ),
-            actions: [
-              FilledButton(
-                onPressed: () => Navigator.of(dialogContext).pop(),
-                child: const Text('Done'),
               ),
-            ],
-          );
-        },
+              actions: [
+                FilledButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: const Text('Done'),
+                ),
+              ],
+            );
+          },
+        ),
       );
     } catch (error) {
       _message(_errorMessage(error));
@@ -764,45 +780,56 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
         'receipt_reference': reference,
         'notes': notes,
       };
-      late Map<String, dynamic> paymentResult;
-      var queuedOffline = await _hasPending(
-        'credit_payment',
-        creditorId: _id(creditor['id']),
-      );
-      if (!queuedOffline) {
-        queuedOffline = await _hasPending(
-          'sale',
-          creditorId: _id(creditor['id']),
-        );
-      }
-      if (!queuedOffline) {
-        try {
-          paymentResult = await _post(
-            '/api/creditors/payments/',
-            paymentPayload,
+      await ReceiptDispatcher.submitAndDispatch<
+        ({Map<String, dynamic> result, bool queuedOffline})
+      >(
+        submitTransaction: () async {
+          late Map<String, dynamic> paymentResult;
+          var queuedOffline = await _hasPending(
+            'credit_payment',
+            creditorId: _id(creditor['id']),
           );
-        } catch (error) {
-          if (!_isNetworkError(error)) rethrow;
-          queuedOffline = true;
-        }
-      }
-      if (queuedOffline) {
-        await TransactionSyncService.enqueue(
-          eventType: 'credit_payment',
-          actorUsername: tellerName,
-          eventId: eventId,
-          payload: paymentPayload,
-        );
-        final updated = await _updateCachedCreditor(creditor, -amount);
-        paymentResult = {
-          'creditor': updated,
-          'payment_id': 'OFF-${eventId.substring(0, 8).toUpperCase()}',
-        };
-      }
-
-      String? printError;
-      if (await PrinterService.savedDevice() != null) {
-        try {
+          if (!queuedOffline) {
+            queuedOffline = await _hasPending(
+              'sale',
+              creditorId: _id(creditor['id']),
+            );
+          }
+          if (!queuedOffline) {
+            try {
+              paymentResult = await _post(
+                '/api/creditors/payments/',
+                paymentPayload,
+              );
+            } catch (error) {
+              if (!_isNetworkError(error)) rethrow;
+              queuedOffline = true;
+            }
+          }
+          if (queuedOffline) {
+            await TransactionSyncService.enqueue(
+              eventType: 'credit_payment',
+              actorUsername: tellerName,
+              eventId: eventId,
+              payload: paymentPayload,
+            );
+            final updated = await _updateCachedCreditor(creditor, -amount);
+            paymentResult = {
+              'creditor': updated,
+              'payment_id': 'OFF-${eventId.substring(0, 8).toUpperCase()}',
+            };
+          }
+          return (result: paymentResult, queuedOffline: queuedOffline);
+        },
+        printerConnected: () => PrinterService.isConnected,
+        transactionStatus: (result) => result.queuedOffline
+            ? 'Repayment saved offline and pending sync.'
+            : 'Creditor repayment recorded: '
+                  '${PosFormatters.formatMoney(amount)}',
+        notify: _message,
+        printReceipt: (completed) async {
+          final paymentResult = completed.result;
+          final queuedOffline = completed.queuedOffline;
           final updated = _asMap(paymentResult['creditor']);
           await PrinterService.printCreditorPaymentReceipt(
             creditorName:
@@ -824,19 +851,7 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
             branchId: widget.branchId,
             tellerName: tellerName,
           );
-        } catch (error) {
-          printError = ClickCircuitErrorHandler.message(error);
-        }
-      } else {
-        printError = 'No receipt printer is configured.';
-      }
-      _message(
-        printError != null
-            ? 'Payment saved but receipt was not printed: $printError'
-            : queuedOffline
-            ? 'Repayment saved offline and pending sync.'
-            : 'Creditor repayment recorded: '
-                  '${PosFormatters.formatMoney(amount)}',
+        },
       );
     } catch (error) {
       _message(_errorMessage(error));

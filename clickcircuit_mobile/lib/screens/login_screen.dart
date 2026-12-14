@@ -6,6 +6,7 @@ import '../services/app_error_handler.dart';
 import '../services/local_auth_service.dart';
 import '../services/offline_store.dart';
 import '../services/platform_admin_api.dart';
+import '../services/printer_service.dart';
 import 'platform_admin_dashboard.dart';
 import 'shop_owner_dashboard.dart';
 import 'teller_dashboard.dart';
@@ -33,6 +34,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void initState() {
     super.initState();
+    unawaited(PrinterService.signOut());
     if (widget.localStorageUnavailable) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         unawaited(_showLocalStorageFailure());
@@ -339,6 +341,7 @@ class _LoginScreenState extends State<LoginScreen> {
     final normalisedRole = _normaliseRole(role);
 
     if (normalisedRole == 'shopowner') {
+      _startPrinterReconnection();
       Navigator.of(context).pushReplacement(
         MaterialPageRoute<void>(
           builder: (_) => ShopOwnerDashboard(initialToken: token),
@@ -373,6 +376,7 @@ class _LoginScreenState extends State<LoginScreen> {
         branchName = _branchNameFrom(user, loginResponse);
       }
 
+      _startPrinterReconnection();
       Navigator.of(context).pushReplacement(
         MaterialPageRoute<void>(
           builder: (dashboardContext) => TellerDashboard(
@@ -392,6 +396,7 @@ class _LoginScreenState extends State<LoginScreen> {
     }
 
     if (normalisedRole == 'platformadmin') {
+      _startPrinterReconnection();
       Navigator.of(context).pushReplacement(
         MaterialPageRoute<void>(
           builder: (_) => PlatformAdminDashboard(initialToken: token),
@@ -405,6 +410,21 @@ class _LoginScreenState extends State<LoginScreen> {
           ? 'The server did not return an account role.'
           : 'Unsupported account role: $role';
     });
+  }
+
+  void _startPrinterReconnection() {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    PrinterService.startAfterLogin(
+      onNoPrinter: () {
+        if (messenger == null || !messenger.mounted) return;
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('No Bluetooth printer found.'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _openFirstPasswordChange({
