@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app_colors.dart';
 import '../services/app_error_handler.dart';
 
+import '../services/cash_book_api.dart';
 import '../services/creditors_api.dart';
 import '../services/daily_repayments_api.dart';
 import '../services/daily_summary_api.dart';
@@ -34,6 +35,8 @@ class _BranchManagerDailyFiguresState extends State<BranchManagerDailyFigures> {
   Map<String, dynamic>? _repayments;
   double? _creditorBalance;
   String? _creditorError;
+  Map<String, dynamic>? _cashBook;
+  String? _cashBookError;
 
   @override
   void initState() {
@@ -62,6 +65,7 @@ class _BranchManagerDailyFiguresState extends State<BranchManagerDailyFigures> {
       _loadSales(),
       _loadRepayments(),
       _loadCreditors(),
+      _loadCashBook(),
     ]);
 
     if (!mounted) return;
@@ -75,8 +79,50 @@ class _BranchManagerDailyFiguresState extends State<BranchManagerDailyFigures> {
         results[2].data?['net_balance']?.toString() ?? '',
       );
       _creditorError = results[2].error;
+      _cashBook = results[3].data;
+      _cashBookError = results[3].error;
       _loading = false;
     });
+  }
+
+  // Read-only: uses the Cash Book's own response for this branch.
+  Future<_SummaryResult> _loadCashBook() async {
+    try {
+      final data = await CashBookApi.getBranch(
+        token: widget.token,
+        branchId: widget.branchId,
+      );
+      return _SummaryResult(data: data);
+    } catch (error) {
+      return _SummaryResult(error: ClickCircuitErrorHandler.message(error));
+    }
+  }
+
+  // Returns (amount, subtitle) using only the Cash Book's recorded count.
+  (String, String) _physicalCashCount() {
+    const source = 'Last recorded count from Cash Book';
+    final rows = _cashBook?['cash_available_branches'];
+    final position = rows is List && rows.isNotEmpty && rows.first is Map
+        ? rows.first as Map
+        : null;
+    if (position == null) return ('Unavailable', 'Cash Book data unavailable');
+    switch (position['status']) {
+      case 'tracked':
+        final counted = double.tryParse(
+          position['counted_cash']?.toString() ?? '',
+        );
+        if (counted == null || !counted.isFinite) {
+          return ('Unavailable', 'Cash Book count could not be read');
+        }
+        return (DailySummaryApi.formatMoney(counted), source);
+      case 'not_counted':
+        return ('No count recorded', 'No physical count in Cash Book yet');
+      default:
+        return (
+          'Unavailable',
+          'Cash Book count cannot be shown until its records are verified',
+        );
+    }
   }
 
   Future<_SummaryResult> _loadSales() async {
@@ -225,6 +271,7 @@ class _BranchManagerDailyFiguresState extends State<BranchManagerDailyFigures> {
     final drawingTotal = DailySummaryApi.formatMoney(_sales?['drawing_total']);
     final netProfit = _sales?['net_profit'];
     final parsedNetProfit = double.tryParse(netProfit?.toString() ?? '');
+    final physicalCount = _physicalCashCount();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -334,6 +381,14 @@ class _BranchManagerDailyFiguresState extends State<BranchManagerDailyFigures> {
               : 'Requires complete product cost data',
           error: _salesError,
           amountColor: context.appColors.success,
+        ),
+        const SizedBox(height: 8),
+        _summaryCard(
+          title: 'Physical Cash Count',
+          icon: Icons.savings_outlined,
+          amount: physicalCount.$1,
+          subtitle: physicalCount.$2,
+          error: _cashBookError,
         ),
       ],
     );
