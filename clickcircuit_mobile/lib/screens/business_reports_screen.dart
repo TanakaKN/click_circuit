@@ -3,8 +3,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../app_colors.dart';
 import '../services/app_error_handler.dart';
-
 import '../services/offline_store.dart';
 import '../services/platform_admin_api.dart';
 import '../services/sales_records_api.dart';
@@ -20,9 +20,9 @@ class BusinessReportsScreen extends StatefulWidget {
 }
 
 class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
-  static const _ink = Color(0xFF172033);
-  static const _muted = Color(0xFF667085);
-  static const _blue = Color(0xFF155EEF);
+  Color get _ink => context.appColors.ink;
+  Color get _muted => context.appColors.muted;
+  Color get _blue => context.appColors.primary;
 
   late DateTime _startDate;
   late DateTime _endDate;
@@ -36,6 +36,7 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
   bool _liveCashLoading = true;
   String? _liveCashError;
   int _cashRefreshSequence = 0;
+  bool _noticeExpanded = false;
   int _section = 0;
   String _period = 'month';
   List<Map<String, dynamic>> _receipts = [];
@@ -148,13 +149,13 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.info_outline, size: 16, color: _muted),
+          Icon(Icons.info_outline, size: 16, color: _muted),
           const SizedBox(width: 7),
           Expanded(
             child: Text(
               'Live cash on hand is not affected by the report date filter. '
               '$description',
-              style: const TextStyle(color: _muted, fontSize: 11, height: 1.35),
+              style: TextStyle(color: _muted, fontSize: 11, height: 1.35),
             ),
           ),
         ],
@@ -168,31 +169,14 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
       return const SizedBox.shrink();
     }
     final integrity = Map<String, dynamic>.from(raw);
-    final serverRecorded =
-        int.tryParse(integrity['server_recorded_fallback_count']?.toString() ?? '') ??
-        0;
-    final legacyRecorded =
-        int.tryParse(integrity['legacy_server_recorded_count']?.toString() ?? '') ??
-        0;
-    final unverified =
-        int.tryParse(integrity['unverified_count']?.toString() ?? '') ?? 0;
-    final details = <String>[
-      if (serverRecorded + legacyRecorded > 0)
-        '${serverRecorded + legacyRecorded} record(s) use server-recorded creation times',
-      if (unverified > 0)
-        '$unverified record(s) have no verifiable financial date and are excluded from dated totals',
-    ];
-    return Card(
-      color: const Color(0xFFFFF7E6),
-      child: ListTile(
-        leading: const Icon(Icons.warning_amber_rounded, color: Color(0xFFB54708)),
-        title: const Text('Financial timestamps are incomplete'),
-        subtitle: Text(
-          details.isEmpty
-              ? 'Some historical financial dates cannot be independently verified.'
-              : '${details.join('; ')}.',
-        ),
-      ),
+    int count(String key) => int.tryParse('${integrity[key] ?? ''}') ?? 0;
+    return _FinancialRecordNotice(
+      expanded: _noticeExpanded,
+      onToggle: () => setState(() => _noticeExpanded = !_noticeExpanded),
+      serverRecordedCount:
+          count('server_recorded_fallback_count') +
+          count('legacy_server_recorded_count'),
+      unverifiedCount: count('unverified_count'),
     );
   }
 
@@ -313,7 +297,11 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
       } catch (error) {
         reversalsError = ClickCircuitErrorHandler.message(error);
       }
-      await OfflineStore.saveSnapshot(_cacheKey, result);
+      try {
+        await OfflineStore.saveSnapshot(_cacheKey, result);
+      } catch (_) {
+        // A failed offline cache write must not hide a report that loaded.
+      }
       if (!mounted) return;
       setState(() {
         _report = result;
@@ -387,15 +375,17 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
     required IconData icon,
     Color? color,
   }) {
+    final colors = context.appColors;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: const Color(0xFFE7EBF3)),
+        color: colors.surface,
+        border: Border.all(color: colors.border),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Icon(icon, color: color ?? _blue),
             const SizedBox(width: 10),
@@ -403,14 +393,10 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    label,
-                    style: const TextStyle(color: _muted, fontSize: 12),
-                  ),
+                  Text(label, style: TextStyle(color: _muted, fontSize: 12)),
                   const SizedBox(height: 4),
                   Text(
                     value,
-                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: color ?? _ink,
                       fontSize: 16,
@@ -436,10 +422,10 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
     return Card(
       elevation: 0,
       margin: const EdgeInsets.only(bottom: 8),
-      color: Colors.white,
+      color: context.appColors.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),
-        side: const BorderSide(color: Color(0xFFE7EBF3)),
+        side: BorderSide(color: context.appColors.border),
       ),
       child: ListTile(
         title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
@@ -456,10 +442,7 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
               ),
             ),
             if (secondary != null)
-              Text(
-                secondary,
-                style: const TextStyle(color: _muted, fontSize: 11),
-              ),
+              Text(secondary, style: TextStyle(color: _muted, fontSize: 11)),
           ],
         ),
       ),
@@ -499,7 +482,7 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
       if (_reversalsError != null) {
         return Text(
           'Unable to load sales reversals: $_reversalsError',
-          style: const TextStyle(color: Color(0xFFB42318)),
+          style: TextStyle(color: context.appColors.danger),
         );
       }
       final records = _reversals.where((record) {
@@ -540,7 +523,10 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
           return Card(
             child: ListTile(
               isThreeLine: true,
-              leading: const Icon(Icons.undo_rounded, color: Color(0xFFB42318)),
+              leading: Icon(
+                Icons.undo_rounded,
+                color: context.appColors.danger,
+              ),
               title: Text('Reversed sale · ${r['receipt_number'] ?? ''}'),
               subtitle: Text(
                 [
@@ -564,7 +550,7 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
       if (_adjustmentsError != null) {
         return Text(
           'Unable to load stock adjustments: $_adjustmentsError',
-          style: const TextStyle(color: Color(0xFFB42318)),
+          style: TextStyle(color: context.appColors.danger),
         );
       }
       final records = _adjustments
@@ -616,8 +602,8 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
                 style: TextStyle(
                   fontWeight: FontWeight.bold,
                   color: delta < 0
-                      ? const Color(0xFFB42318)
-                      : const Color(0xFF067647),
+                      ? context.appColors.danger
+                      : context.appColors.success,
                 ),
               ),
             ),
@@ -630,7 +616,7 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
       if (_receiptsError != null) {
         return Text(
           'Unable to load stock receiving history: $_receiptsError',
-          style: const TextStyle(color: Color(0xFFB42318)),
+          style: TextStyle(color: context.appColors.danger),
         );
       }
       if (_receipts.isEmpty) {
@@ -673,9 +659,9 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
                   ),
                   trailing: Text(
                     '+${_stockQuantity(r['quantity_received'])}',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontWeight: FontWeight.bold,
-                      color: Color(0xFF067647),
+                      color: context.appColors.success,
                     ),
                   ),
                 ),
@@ -713,7 +699,7 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
           subtitle: 'Gross profit after recorded cost',
           trailing: _money(row['gross_profit']),
           secondary: 'Sales ${_money(row['sales_total'])}',
-          color: const Color(0xFF067647),
+          color: context.appColors.success,
         ),
       ),
     };
@@ -730,8 +716,8 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
           subtitle: '${row['entry_count'] ?? 0} entries',
           trailing: _money(row['total']),
           color: _section == 4
-              ? const Color(0xFFB54708)
-              : const Color(0xFFB42318),
+              ? context.appColors.warning
+              : context.appColors.danger,
         ),
       );
       if (cashOutRows.isEmpty) {
@@ -747,7 +733,7 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
     }
 
     if (rows.isEmpty) {
-      return const Padding(
+      return Padding(
         padding: EdgeInsets.symmetric(vertical: 28),
         child: Text(
           'No report rows for this period.',
@@ -800,7 +786,7 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
               textAlign: TextAlign.end,
               style: TextStyle(
                 fontWeight: FontWeight.w700,
-                color: emphasis && complete ? const Color(0xFF067647) : _ink,
+                color: emphasis && complete ? context.appColors.success : _ink,
               ),
             ),
           ),
@@ -820,7 +806,7 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
             const SizedBox(height: 4),
             Text(
               'All branches · $timestamp · Not affected by sales date filters',
-              style: const TextStyle(color: _muted, fontSize: 12),
+              style: TextStyle(color: _muted, fontSize: 12),
             ),
             const SizedBox(height: 10),
             line(
@@ -873,14 +859,14 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
                   'Valuation incomplete: $missing stock records have no cost price; '
                   '$invalid have an invalid selling price. Known cost: ${_money(v['known_cost_value'])}. '
                   'Projected profit is withheld until all stock is priced.',
-                  style: const TextStyle(
-                    color: Color(0xFFB54708),
+                  style: TextStyle(
+                    color: context.appColors.warning,
                     fontSize: 12,
                   ),
                 ),
               ),
             const SizedBox(height: 6),
-            const Text(
+            Text(
               'Gross projection only: excludes discounts, taxes, shrinkage, and future operating expenses.',
               style: TextStyle(color: _muted, fontSize: 12),
             ),
@@ -901,7 +887,7 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
+        Text(
           'Daily cash flow',
           style: TextStyle(color: _ink, fontWeight: FontWeight.w700),
         ),
@@ -913,6 +899,7 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
             child: CustomPaint(
               size: Size(width, 170),
               painter: _TrendPainter(
+                colors: context.appColors,
                 sales: sales,
                 expenses: expenses,
                 drawings: drawings,
@@ -926,10 +913,10 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
         Wrap(
           spacing: 16,
           runSpacing: 4,
-          children: const [
-            _ChartLegend(color: Color(0xFF067647), label: 'Sales'),
-            _ChartLegend(color: Color(0xFFB54708), label: 'Expenses'),
-            _ChartLegend(color: Color(0xFFB42318), label: 'Drawings'),
+          children: [
+            _ChartLegend(color: context.appColors.success, label: 'Sales'),
+            _ChartLegend(color: context.appColors.warning, label: 'Expenses'),
+            _ChartLegend(color: context.appColors.danger, label: 'Drawings'),
           ],
         ),
       ],
@@ -951,7 +938,7 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
         children: [
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Business performance',
                   style: TextStyle(
@@ -1026,104 +1013,94 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Text(
                   'Refresh failed: $_error',
-                  style: const TextStyle(color: Color(0xFFB42318)),
+                  style: TextStyle(color: context.appColors.danger),
                 ),
               ),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final columns = constraints.maxWidth >= 760 ? 4 : 2;
-                return GridView.count(
-                  crossAxisCount: columns,
-                  crossAxisSpacing: 8,
-                  mainAxisSpacing: 8,
-                  mainAxisExtent: 112,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  children: [
-                    _metric(
-                      label: 'Sales',
-                      value: _money(summary['total_sales']),
-                      icon: Icons.point_of_sale_outlined,
-                    ),
-                    _metric(
-                      label: 'Transactions',
-                      value: '${summary['transaction_count'] ?? 0}',
-                      icon: Icons.receipt_long_outlined,
-                    ),
-                    _metric(
-                      label: 'Recorded cost',
-                      value: profitComplete
-                          ? _money(summary['cost_total'])
-                          : 'Incomplete',
-                      icon: Icons.inventory_2_outlined,
-                      color: profitComplete ? _ink : const Color(0xFFB54708),
-                    ),
-                    _metric(
-                      label: 'Gross profit',
-                      value: profitComplete
-                          ? _money(summary['gross_profit'])
-                          : 'Incomplete',
-                      icon: Icons.trending_up,
-                      color: profitComplete
-                          ? const Color(0xFF067647)
-                          : const Color(0xFFB54708),
-                    ),
-                    _metric(
-                      label: 'Expenses',
-                      value: _money(summary['expense_total']),
-                      icon: Icons.receipt_long_outlined,
-                      color: const Color(0xFFB54708),
-                    ),
-                    _metric(
-                      label: 'Drawings',
-                      value: _money(summary['drawing_total']),
-                      icon: Icons.account_balance_wallet_outlined,
-                      color: const Color(0xFFB42318),
-                    ),
-                    _metric(
-                      label: 'Creditor repayments (gross)',
-                      value: _money(summary['creditor_repayments']),
-                      icon: Icons.payments_outlined,
-                    ),
-                    _metric(
-                      label: 'Creditor payment reversals',
-                      value: _money(summary['creditor_payment_reversals']),
-                      icon: Icons.undo_outlined,
-                      color: const Color(0xFFB42318),
-                    ),
-                    _metric(
-                      label: 'Net creditor repayments',
-                      value: _money(summary['creditor_repayments_net']),
-                      icon: Icons.account_balance_wallet_outlined,
-                      color: const Color(0xFF067647),
-                    ),
-                    _metric(
-                      label: 'Net profit',
-                      value: profitComplete
-                          ? _money(summary['net_profit'])
-                          : 'Incomplete',
-                      icon: Icons.trending_down,
-                      color: profitComplete
-                          ? const Color(0xFF067647)
-                          : const Color(0xFFB54708),
-                    ),
-                    _metric(
-                      label: 'Live cash on hand',
-                      value: _liveCashDisplay(),
-                      icon: Icons.account_balance_wallet_outlined,
-                      color: const Color(0xFF067647),
-                    ),
-                  ],
-                );
-              },
+            _MetricGrid(
+              children: [
+                _metric(
+                  label: 'Sales',
+                  value: _money(summary['total_sales']),
+                  icon: Icons.point_of_sale_outlined,
+                ),
+                _metric(
+                  label: 'Transactions',
+                  value: '${summary['transaction_count'] ?? 0}',
+                  icon: Icons.receipt_long_outlined,
+                ),
+                _metric(
+                  label: 'Recorded cost',
+                  value: profitComplete
+                      ? _money(summary['cost_total'])
+                      : 'Incomplete',
+                  icon: Icons.inventory_2_outlined,
+                  color: profitComplete ? _ink : context.appColors.warning,
+                ),
+                _metric(
+                  label: 'Gross profit',
+                  value: profitComplete
+                      ? _money(summary['gross_profit'])
+                      : 'Incomplete',
+                  icon: Icons.trending_up,
+                  color: profitComplete
+                      ? context.appColors.success
+                      : context.appColors.warning,
+                ),
+                _metric(
+                  label: 'Expenses',
+                  value: _money(summary['expense_total']),
+                  icon: Icons.receipt_long_outlined,
+                  color: context.appColors.warning,
+                ),
+                _metric(
+                  label: 'Drawings',
+                  value: _money(summary['drawing_total']),
+                  icon: Icons.account_balance_wallet_outlined,
+                  color: context.appColors.danger,
+                ),
+                _metric(
+                  label: 'Creditor repayments (gross)',
+                  value: _money(summary['creditor_repayments']),
+                  icon: Icons.payments_outlined,
+                ),
+                _metric(
+                  label: 'Creditor payment reversals',
+                  value: _money(summary['creditor_payment_reversals']),
+                  icon: Icons.undo_outlined,
+                  color: context.appColors.danger,
+                ),
+                _metric(
+                  label: 'Net creditor repayments',
+                  value: _money(summary['creditor_repayments_net']),
+                  icon: Icons.account_balance_wallet_outlined,
+                  color: context.appColors.success,
+                ),
+                _metric(
+                  label: 'Net profit',
+                  value: profitComplete
+                      ? _money(summary['net_profit'])
+                      : 'Incomplete',
+                  icon: Icons.trending_down,
+                  color: profitComplete
+                      ? context.appColors.success
+                      : context.appColors.warning,
+                ),
+                _metric(
+                  label: 'Live cash on hand',
+                  value: _liveCashDisplay(),
+                  icon: Icons.account_balance_wallet_outlined,
+                  color: context.appColors.success,
+                ),
+              ],
             ),
             const SizedBox(height: 8),
             _liveCashExplanation(),
+
             const SizedBox(height: 12),
             _transactionTimeIntegrityNotice(),
             _inventoryValuation(),
             if (!profitComplete)
-              const Padding(
+              Padding(
                 padding: EdgeInsets.only(top: 8),
                 child: Text(
                   'Profit is calculated only where sale-time cost prices are known. Older sales without cost snapshots are excluded from profit totals.',
@@ -1151,7 +1128,7 @@ class _BusinessReportsScreenState extends State<BusinessReportsScreen> {
             const SizedBox(height: 12),
             Text(
               _sections[_section],
-              style: const TextStyle(
+              style: TextStyle(
                 color: _ink,
                 fontSize: 16,
                 fontWeight: FontWeight.w700,
@@ -1185,7 +1162,7 @@ class _ChartLegend extends StatelessWidget {
       const SizedBox(width: 5),
       Text(
         label,
-        style: const TextStyle(fontSize: 11, color: Color(0xFF667085)),
+        style: TextStyle(fontSize: 11, color: context.appColors.muted),
       ),
     ],
   );
@@ -1196,8 +1173,10 @@ class _TrendPainter extends CustomPainter {
   final List<double> expenses;
   final List<double> drawings;
   final List<String> labels;
+  final AppColors colors;
 
   const _TrendPainter({
+    required this.colors,
     required this.sales,
     required this.expenses,
     required this.drawings,
@@ -1217,7 +1196,7 @@ class _TrendPainter extends CustomPainter {
       ...drawings,
     ].fold<double>(1, (maximum, value) => math.max(maximum, value));
     final gridPaint = Paint()
-      ..color = const Color(0xFFE7EBF3)
+      ..color = colors.border
       ..strokeWidth = 1;
     for (var index = 0; index <= 3; index++) {
       final y = top + plotHeight * index / 3;
@@ -1249,11 +1228,11 @@ class _TrendPainter extends CustomPainter {
       );
     }
 
-    drawSeries(sales, const Color(0xFF067647));
-    drawSeries(expenses, const Color(0xFFB54708));
-    drawSeries(drawings, const Color(0xFFB42318));
+    drawSeries(sales, colors.success);
+    drawSeries(expenses, colors.warning);
+    drawSeries(drawings, colors.danger);
     if (labels.isNotEmpty) {
-      final textStyle = const TextStyle(color: Color(0xFF667085), fontSize: 9);
+      final textStyle = TextStyle(color: colors.muted, fontSize: 9);
       final step = math.max(1, (labels.length / 6).ceil());
       for (var index = 0; index < labels.length; index += step) {
         final date = DateTime.tryParse(labels[index]);
@@ -1277,5 +1256,167 @@ class _TrendPainter extends CustomPainter {
       oldDelegate.sales != sales ||
       oldDelegate.expenses != expenses ||
       oldDelegate.drawings != drawings ||
-      oldDelegate.labels != labels;
+      oldDelegate.labels != labels ||
+      oldDelegate.colors != colors;
+}
+
+/// Lays summary cards out in rows whose height follows the tallest card, so
+/// wrapped labels and large text grow the card instead of overflowing.
+class _MetricGrid extends StatelessWidget {
+  final List<Widget> children;
+
+  const _MetricGrid({required this.children});
+
+  static const double _gap = 8;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
+        final columns = width >= 760
+            ? 4
+            : (width < 300 || (textScale >= 1.3 && width < 420))
+            ? 1
+            : 2;
+        final rows = <Widget>[];
+        for (var start = 0; start < children.length; start += columns) {
+          final cells = <Widget>[];
+          for (var i = 0; i < columns; i++) {
+            if (i > 0) cells.add(const SizedBox(width: _gap));
+            final index = start + i;
+            cells.add(
+              Expanded(
+                child: index < children.length
+                    ? children[index]
+                    : const SizedBox.shrink(),
+              ),
+            );
+          }
+          if (rows.isNotEmpty) rows.add(const SizedBox(height: _gap));
+          rows.add(
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: cells,
+              ),
+            ),
+          );
+        }
+        return Column(children: rows);
+      },
+    );
+  }
+}
+
+/// Compact, neutral, collapsible note about financial timestamps. The counts
+/// come from the server's `transaction_time_integrity` block.
+class _FinancialRecordNotice extends StatelessWidget {
+  final bool expanded;
+  final VoidCallback onToggle;
+  final int serverRecordedCount;
+  final int unverifiedCount;
+
+  const _FinancialRecordNotice({
+    required this.expanded,
+    required this.onToggle,
+    required this.serverRecordedCount,
+    required this.unverifiedCount,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+    final body = TextStyle(color: colors.ink, fontSize: 12.5, height: 1.4);
+    final lines = <String>[
+      'Some financial records have no server-acceptance time, so the server '
+          'uses the time it recorded each entry as its financial date.',
+      if (serverRecordedCount > 0)
+        '$serverRecordedCount record(s) use server-recorded creation times.',
+      if (unverifiedCount > 0)
+        '$unverifiedCount record(s) have no verifiable financial date and '
+            'are excluded from dated totals.',
+      'This concerns record timestamps only. Recorded amounts are not '
+          'changed, and the counts cover all of your shop\u2019s financial '
+          'records, not only the selected dates.',
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colors.surfaceAlt,
+          border: Border.all(color: colors.border),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(
+              button: true,
+              expanded: expanded,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: onToggle,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 40),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.info_outline, size: 16, color: colors.muted),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Financial record information',
+                            style: TextStyle(
+                              color: colors.muted,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        AnimatedRotation(
+                          turns: expanded ? 0.5 : 0,
+                          duration: const Duration(milliseconds: 200),
+                          child: Icon(
+                            Icons.expand_more,
+                            size: 20,
+                            color: colors.muted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeInOut,
+              alignment: Alignment.topCenter,
+              child: expanded
+                  ? Padding(
+                      padding: const EdgeInsets.fromLTRB(34, 0, 12, 10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (final line in lines)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 4),
+                              child: Text(line, style: body),
+                            ),
+                        ],
+                      ),
+                    )
+                  : const SizedBox(width: double.infinity),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

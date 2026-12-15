@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../app_colors.dart';
 import '../services/app_error_handler.dart';
 import '../services/creditors_api.dart';
 import '../services/local_auth_service.dart';
@@ -28,10 +29,10 @@ class CreditorDetailsScreen extends StatefulWidget {
 }
 
 class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
-  static const Color _blue = Color(0xFF155EEF);
-  static const Color _ink = Color(0xFF172033);
-  static const Color _green = Color(0xFF067647);
-  static const Color _red = Color(0xFFB42318);
+  Color get _blue => context.appColors.primary;
+  Color get _ink => context.appColors.ink;
+  Color get _green => context.appColors.success;
+  Color get _red => context.appColors.danger;
 
   bool _loading = true;
   bool _busy = false;
@@ -469,9 +470,9 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
                     ),
                     _textField(referenceController, 'Reference (optional)'),
                     const SizedBox(height: 8),
-                    const Text(
+                    Text(
                       'This adjustment will be recorded in the creditor history.',
-                      style: TextStyle(fontSize: 12, color: Colors.grey),
+                      style: TextStyle(fontSize: 12, color: context.appColors.muted),
                     ),
                   ],
                 ),
@@ -843,12 +844,12 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
         children: [
           SizedBox(
             width: 135,
-            child: Text(label, style: TextStyle(color: Colors.grey.shade600)),
+            child: Text(label, style: TextStyle(color: context.appColors.muted)),
           ),
           Expanded(
             child: Text(
               value.isEmpty ? '—' : value,
-              style: const TextStyle(color: _ink, fontWeight: FontWeight.w500),
+              style: TextStyle(color: _ink, fontWeight: FontWeight.w500),
             ),
           ),
         ],
@@ -861,7 +862,7 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: Colors.grey.shade200),
+        side: BorderSide(color: context.appColors.border),
       ),
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -875,12 +876,12 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
                 children: [
                   Text(
                     title,
-                    style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                    style: TextStyle(color: context.appColors.muted, fontSize: 12),
                   ),
                   const SizedBox(height: 5),
                   Text(
                     value,
-                    style: const TextStyle(
+                    style: TextStyle(
                       color: _ink,
                       fontSize: 19,
                       fontWeight: FontWeight.bold,
@@ -974,14 +975,14 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
       margin: const EdgeInsets.only(bottom: 10),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: Colors.grey.shade200),
+        side: BorderSide(color: context.appColors.border),
       ),
       child: transfer == null
           ? ListTile(
               leading: leading,
               title: Text(
                 title,
-                style: const TextStyle(
+                style: TextStyle(
                   color: _ink,
                   fontWeight: FontWeight.w600,
                 ),
@@ -998,7 +999,7 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
                         IconButton(
                           tooltip: 'Reverse payment',
                           onPressed: _busy ? null : () => _reversePayment(item),
-                          icon: const Icon(Icons.undo, color: _red),
+                          icon: Icon(Icons.undo, color: _red),
                         ),
                       ],
                     )
@@ -1008,7 +1009,7 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
               leading: leading,
               title: Text(
                 'Stock Transfer · ${transfer['reference'] ?? ''}',
-                style: const TextStyle(
+                style: TextStyle(
                   color: _ink,
                   fontWeight: FontWeight.w600,
                 ),
@@ -1147,10 +1148,10 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
         children: [
           Card(
             elevation: 0,
-            color: Colors.white,
+            color: context.appColors.surface,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: Colors.grey.shade200),
+              side: BorderSide(color: context.appColors.border),
             ),
             child: Padding(
               padding: const EdgeInsets.all(18),
@@ -1161,8 +1162,8 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
                     children: [
                       CircleAvatar(
                         radius: 27,
-                        backgroundColor: const Color(0xFFEAF0FF),
-                        child: const Icon(
+                        backgroundColor: context.appColors.blueTint,
+                        child: Icon(
                           Icons.person_outline,
                           color: _blue,
                           size: 30,
@@ -1175,7 +1176,7 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
                           children: [
                             Text(
                               name,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 21,
                                 fontWeight: FontWeight.bold,
                                 color: _ink,
@@ -1267,19 +1268,19 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
               elevation: 0,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
-                side: BorderSide(color: Colors.grey.shade200),
+                side: BorderSide(color: context.appColors.border),
               ),
               child: Padding(
                 padding: const EdgeInsets.all(16),
                 child: Row(
                   children: [
-                    const Icon(
+                    Icon(
                       Icons.payments_outlined,
                       color: _green,
                       size: 28,
                     ),
                     const SizedBox(width: 12),
-                    const Expanded(
+                    Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -1315,14 +1316,14 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
               elevation: 0,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
-                side: BorderSide(color: Colors.grey.shade200),
+                side: BorderSide(color: context.appColors.border),
               ),
               child: Padding(
                 padding: const EdgeInsets.all(16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
+                    Text(
                       'Shopowner management',
                       style: TextStyle(
                         fontSize: 17,
@@ -1362,7 +1363,7 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
             ),
           ],
           const SizedBox(height: 20),
-          const Text(
+          Text(
             'Transaction history',
             style: TextStyle(
               fontSize: 19,
@@ -1378,7 +1379,7 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
                 padding: const EdgeInsets.all(24),
                 child: Column(
                   children: [
-                    Icon(Icons.history, size: 38, color: Colors.grey.shade400),
+                    Icon(Icons.history, size: 38, color: context.appColors.border),
                     const SizedBox(height: 8),
                     const Text(
                       'No transactions or payments recorded yet.',
@@ -1399,10 +1400,10 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF7F8FA),
+      backgroundColor: context.appColors.background,
       appBar: AppBar(
         title: const Text('Creditor details'),
-        backgroundColor: Colors.white,
+        backgroundColor: context.appColors.surface,
         foregroundColor: _ink,
         actions: [
           IconButton(
@@ -1421,7 +1422,7 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.error_outline, size: 42, color: _red),
+                    Icon(Icons.error_outline, size: 42, color: _red),
                     const SizedBox(height: 12),
                     Text(_error!, textAlign: TextAlign.center),
                     const SizedBox(height: 16),

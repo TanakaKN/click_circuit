@@ -39,7 +39,7 @@ class ClickCircuitErrorHandler {
   static const noInternetMessage =
       'No internet connection. Please check your network and try again.';
   static const serverUnavailableMessage =
-      'The DewlitePOS server is temporarily unavailable. Please try again later.';
+      'The DewLitePOS server is temporarily unavailable. Please try again later.';
   static const timeoutMessage =
       'The connection is taking longer than expected. Please try again.';
   static const unexpectedMessage =
@@ -49,7 +49,7 @@ class ClickCircuitErrorHandler {
   static const permissionDeniedMessage =
       'You are not authorized to perform this action.';
   static const localStorageMessage =
-      'Unable to initialize local storage. Please contact DewlitePOS support.';
+      'Unable to initialize local storage. Please contact DewLitePOS support.';
   static const transactionUnknownMessage =
       'We could not confirm the transaction status. Please verify the transaction before trying again.';
 
@@ -205,7 +205,7 @@ class ClickCircuitErrorHandler {
 
   static void log(String context, Object error, {StackTrace? stackTrace}) {
     debugPrint(
-      'ClickCircuit $context: ${error.runtimeType} '
+      'DewLitePOS $context: ${error.runtimeType} '
       '(${_diagnosticKind(error)})',
     );
     if (stackTrace != null) debugPrintStack(stackTrace: stackTrace);

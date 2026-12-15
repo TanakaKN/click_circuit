@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app_colors.dart';
 import '../services/app_error_handler.dart';
 
 import '../services/platform_admin_api.dart';
@@ -504,9 +505,9 @@ class _BranchManagerDashboardState extends State<BranchManagerDashboard> {
     }
   }
 
-  static const _blue = Color(0xFF155EEF);
+  Color get _blue => context.appColors.primary;
   static const _orange = Color(0xFFFF8A00);
-  static const _ink = Color(0xFF172033);
+  Color get _ink => context.appColors.ink;
 
   Widget _dashboardTile({
     required String title,
@@ -516,7 +517,7 @@ class _BranchManagerDashboardState extends State<BranchManagerDashboard> {
     required VoidCallback onTap,
   }) {
     return Material(
-      color: Colors.white,
+      color: context.appColors.surface,
       borderRadius: BorderRadius.circular(18),
       child: InkWell(
         onTap: onTap,
@@ -525,7 +526,7 @@ class _BranchManagerDashboardState extends State<BranchManagerDashboard> {
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: const Color(0xFFE7EBF3)),
+            border: Border.all(color: context.appColors.border),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -544,7 +545,7 @@ class _BranchManagerDashboardState extends State<BranchManagerDashboard> {
                 title,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
+                style: TextStyle(
                   color: _ink,
                   fontWeight: FontWeight.w800,
                   fontSize: 15,
@@ -555,7 +556,7 @@ class _BranchManagerDashboardState extends State<BranchManagerDashboard> {
                 description,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Color(0xFF667085), fontSize: 12),
+                style: TextStyle(color: context.appColors.muted, fontSize: 12),
               ),
               const SizedBox(height: 8),
               Align(
@@ -654,7 +655,7 @@ class _BranchManagerDashboardState extends State<BranchManagerDashboard> {
     ];
 
     return ColoredBox(
-      color: const Color(0xFFF5F7FC),
+      color: context.appColors.surfaceAlt,
       child: RefreshIndicator(
         onRefresh: () async => _refreshSummary(),
         child: LayoutBuilder(
@@ -671,8 +672,8 @@ class _BranchManagerDashboardState extends State<BranchManagerDashboard> {
                 Container(
                   padding: const EdgeInsets.all(22),
                   decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [_blue, Color(0xFF0C348D)],
+                    gradient: LinearGradient(
+                      colors: const [Color(0xFF155EEF), Color(0xFF0C348D)],
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                     ),
@@ -681,10 +682,10 @@ class _BranchManagerDashboardState extends State<BranchManagerDashboard> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'CLICKCIRCUIT  •  BRANCH MANAGER',
-                        style: TextStyle(
-                          color: Color(0xFFDDE7FF),
+                      Text(
+                        'DewLitePOS  •  BRANCH MANAGER',
+                        style: const TextStyle(
+                          color: Color(0xFFEAF0FF),
                           fontSize: 11,
                           letterSpacing: 1.4,
                           fontWeight: FontWeight.w700,
@@ -700,9 +701,9 @@ class _BranchManagerDashboardState extends State<BranchManagerDashboard> {
                         ),
                       ),
                       const SizedBox(height: 7),
-                      const Text(
+                      Text(
                         'Your branch at a glance',
-                        style: TextStyle(color: Color(0xFFE5EEFF)),
+                        style: const TextStyle(color: Color(0xFFEAF0FF)),
                       ),
                       const SizedBox(height: 15),
                       Wrap(
@@ -710,7 +711,7 @@ class _BranchManagerDashboardState extends State<BranchManagerDashboard> {
                         runSpacing: 8,
                         children: [
                           ActionChip(
-                            avatar: const Icon(
+                            avatar: Icon(
                               Icons.point_of_sale,
                               size: 17,
                               color: _blue,
@@ -753,7 +754,7 @@ class _BranchManagerDashboardState extends State<BranchManagerDashboard> {
                   ),
                 ),
                 const SizedBox(height: 24),
-                const Text(
+                Text(
                   'Today’s performance',
                   style: TextStyle(
                     color: _ink,
@@ -769,7 +770,7 @@ class _BranchManagerDashboardState extends State<BranchManagerDashboard> {
                   onSalesTap: () => setState(() => _section = 1),
                 ),
                 const SizedBox(height: 24),
-                const Text(
+                Text(
                   'Workspace',
                   style: TextStyle(
                     color: _ink,
@@ -778,9 +779,9 @@ class _BranchManagerDashboardState extends State<BranchManagerDashboard> {
                   ),
                 ),
                 const SizedBox(height: 6),
-                const Text(
+                Text(
                   'Everything you need to run your branch',
-                  style: TextStyle(color: Color(0xFF667085)),
+                  style: TextStyle(color: context.appColors.muted),
                 ),
                 const SizedBox(height: 14),
                 GridView.count(
@@ -842,7 +843,7 @@ class _BranchManagerDashboardState extends State<BranchManagerDashboard> {
                   children: [
                     Text(
                       _staffError!,
-                      style: const TextStyle(color: Colors.red),
+                      style: TextStyle(color: context.appColors.danger),
                     ),
                     const SizedBox(height: 8),
                     TextButton(
@@ -956,7 +957,7 @@ class _BranchManagerDashboardState extends State<BranchManagerDashboard> {
       case 6:
         return 'DAILY CASH ACCOUNTS';
       default:
-        return 'DewlitePOS';
+        return 'DewLitePOS';
     }
   }
 

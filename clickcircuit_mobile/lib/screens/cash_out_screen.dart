@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app_colors.dart';
 import '../services/app_error_handler.dart';
 import '../services/local_auth_service.dart';
 import '../services/offline_store.dart';
@@ -23,9 +24,9 @@ class CashOutScreen extends StatefulWidget {
 }
 
 class _CashOutScreenState extends State<CashOutScreen> {
-  static const _ink = Color(0xFF172033);
-  static const _red = Color(0xFFB42318);
-  static const _orange = Color(0xFFB54708);
+  Color get _ink => context.appColors.ink;
+  Color get _red => context.appColors.danger;
+  Color get _orange => context.appColors.warning;
 
   final _amountController = TextEditingController();
   final _notesController = TextEditingController();
@@ -270,7 +271,7 @@ class _CashOutScreenState extends State<CashOutScreen> {
             padding: const EdgeInsets.only(top: 8, bottom: 8),
             child: Text(
               kind == 'expense' ? 'Expenses' : 'Drawings',
-              style: const TextStyle(
+              style: TextStyle(
                 color: _ink,
                 fontWeight: FontWeight.w700,
                 fontSize: 17,

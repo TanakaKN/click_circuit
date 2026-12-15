@@ -1338,7 +1338,7 @@ class _PlatformAdminDashboardState extends State<PlatformAdminDashboard> {
                     icon: const Icon(Icons.arrow_back),
                   ),
             title: const Text(
-              'DewlitePOS',
+              'DewLitePOS',
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
             actions: [
@@ -1442,7 +1442,7 @@ class _PlatformAdminDashboardState extends State<PlatformAdminDashboard> {
                   SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'DewlitePOS',
+                      'DewLitePOS',
                       style: TextStyle(
                         color: Colors.white,
                         fontWeight: FontWeight.bold,
@@ -1536,7 +1536,7 @@ class _PlatformAdminDashboardState extends State<PlatformAdminDashboard> {
                 Icon(Icons.point_of_sale, color: _teal, size: 30),
                 SizedBox(width: 10),
                 Text(
-                  'DewlitePOS',
+                  'DewLitePOS',
                   style: TextStyle(
                     color: _navy,
                     fontSize: 18,

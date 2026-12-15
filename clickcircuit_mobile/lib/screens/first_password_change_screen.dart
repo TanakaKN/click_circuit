@@ -149,7 +149,7 @@ class _FirstPasswordChangeScreenState extends State<FirstPasswordChangeScreen> {
                         const SizedBox(height: 10),
                         const Text(
                           'For your security, create a new password '
-                          'before accessing DewlitePOS.',
+                          'before accessing DewLitePOS.',
                           textAlign: TextAlign.center,
                           style: TextStyle(color: Colors.grey),
                         ),

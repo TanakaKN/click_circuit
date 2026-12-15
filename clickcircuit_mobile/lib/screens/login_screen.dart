@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../services/app_error_handler.dart';
+import '../services/appearance_controller.dart';
 import '../services/local_auth_service.dart';
 import '../services/offline_store.dart';
 import '../services/platform_admin_api.dart';
@@ -35,6 +36,11 @@ class _LoginScreenState extends State<LoginScreen> {
   void initState() {
     super.initState();
     unawaited(PrinterService.signOut());
+    // Every logout returns here: drop the signed-in appearance (saved Shop
+    // Owner preferences stay in storage) and show the Light login screen.
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => AppearanceController.instance.endSession(),
+    );
     if (widget.localStorageUnavailable) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         unawaited(_showLocalStorageFailure());
@@ -254,7 +260,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
       if (!mounted) return;
 
-      _navigateByRole(
+      await _navigateByRole(
         token: token,
         role: role,
         user: user,
@@ -276,7 +282,7 @@ class _LoginScreenState extends State<LoginScreen> {
               : await LocalAuthService.tokenFor(username);
           if (localUser != null && cachedToken != null) {
             setState(() => _loading = false);
-            _navigateByRole(
+            await _navigateByRole(
               token: cachedToken,
               role: localUser.role,
               user: {
@@ -331,14 +337,25 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  void _navigateByRole({
+  Future<void> _navigateByRole({
     required String token,
     required String role,
     required Map<String, dynamic> user,
     required Map<String, dynamic> loginResponse,
     required Map<String, dynamic> currentUserResponse,
-  }) {
+  }) async {
     final normalisedRole = _normaliseRole(role);
+
+    // Only a Shop Owner session may restore a saved (possibly Dark)
+    // appearance; Tellers and every other role are forced to Light.
+    await AppearanceController.instance.startSession(
+      isShopOwner: normalisedRole == 'shopowner',
+      username: _string(user['username']).isNotEmpty
+          ? _string(user['username'])
+          : _usernameController.text,
+      userId: _string(user['id']),
+    );
+    if (!mounted) return;
 
     if (normalisedRole == 'shopowner') {
       _startPrinterReconnection();
@@ -482,11 +499,11 @@ class _LoginScreenState extends State<LoginScreen> {
                           'assets/images/dewlitepos_icon.png',
                           width: 72,
                           height: 72,
-                          semanticLabel: 'DewlitePOS logo',
+                          semanticLabel: 'DewLitePOS logo',
                         ),
                         const SizedBox(height: 16),
                         const Text(
-                          'DewlitePOS',
+                          'DewLitePOS',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 28,

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app_colors.dart';
 import '../services/app_error_handler.dart';
 
 import '../services/platform_admin_api.dart';
@@ -275,8 +276,8 @@ class _SalesRecordsScreenState extends State<SalesRecordsScreen> {
                   ),
                   visualDensity: VisualDensity.compact,
                   backgroundColor: isReversed
-                      ? const Color(0xFFFEE4E2)
-                      : const Color(0xFFEFF4FF),
+                      ? context.appColors.redTint
+                      : context.appColors.blueTint,
                 ),
               ],
             ),
@@ -310,7 +311,7 @@ class _SalesRecordsScreenState extends State<SalesRecordsScreen> {
               const SizedBox(height: 8),
               Text(
                 'Reversed ${_when(reversal['reversed_at'])} · ${reversal['reversed_by'] ?? ''}',
-                style: const TextStyle(color: Color(0xFFB42318)),
+                style: TextStyle(color: context.appColors.danger),
               ),
               Text('Reason: ${reversal['reason'] ?? ''}'),
             ] else ...[
@@ -324,7 +325,7 @@ class _SalesRecordsScreenState extends State<SalesRecordsScreen> {
                   icon: const Icon(Icons.undo_rounded),
                   label: const Text('Reverse'),
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFFB42318),
+                    foregroundColor: context.appColors.danger,
                   ),
                 ),
               ),
@@ -517,7 +518,7 @@ class _SalesRecordsScreenState extends State<SalesRecordsScreen> {
               padding: const EdgeInsets.all(12),
               child: Text(
                 _error!,
-                style: const TextStyle(color: Color(0xFFB42318)),
+                style: TextStyle(color: context.appColors.danger),
               ),
             ),
           Expanded(
@@ -565,13 +566,13 @@ class _SalesRecordsScreenState extends State<SalesRecordsScreen> {
                 ],
               ),
             ),
-          const Padding(
+          Padding(
             padding: EdgeInsets.fromLTRB(12, 2, 12, 6),
             child: Text(
               'Online, synchronized sales only. Reversals are final and audited; '
               'check pending offline transactions before reversing.',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 11, color: Colors.black54),
+              style: TextStyle(fontSize: 11, color: context.appColors.muted),
             ),
           ),
         ],

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app_colors.dart';
 import '../services/app_error_handler.dart';
 
 import '../services/creditors_api.dart';
@@ -28,8 +29,8 @@ class CreditorsScreen extends StatefulWidget {
 }
 
 class _CreditorsScreenState extends State<CreditorsScreen> {
-  static const Color _primaryBlue = Color(0xFF155EEF);
-  static const Color _darkText = Color(0xFF172033);
+  Color get _primaryBlue => context.appColors.primary;
+  Color get _darkText => context.appColors.ink;
 
   late final String _token;
 
@@ -135,7 +136,7 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text('Creditor account created successfully.'),
           backgroundColor: Color(0xFF067647),
         ),
@@ -151,7 +152,7 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
             'Could not create creditor: '
             '${ClickCircuitErrorHandler.message(e)}',
           ),
-          backgroundColor: const Color(0xFFB42318),
+          backgroundColor: Color(0xFFB42318),
         ),
       );
     } finally {
@@ -173,10 +174,10 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
   }) {
     return Card(
       elevation: 0,
-      color: Colors.white,
+      color: context.appColors.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: Colors.grey.shade200),
+        side: BorderSide(color: context.appColors.border),
       ),
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -185,7 +186,7 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
             Container(
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: const Color(0xFFEAF0FF),
+                color: context.appColors.blueTint,
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Icon(icon, color: _primaryBlue),
@@ -197,12 +198,12 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
                 children: [
                   Text(
                     title,
-                    style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                    style: TextStyle(color: context.appColors.muted, fontSize: 12),
                   ),
                   const SizedBox(height: 4),
                   Text(
                     value,
-                    style: const TextStyle(
+                    style: TextStyle(
                       color: _darkText,
                       fontSize: 19,
                       fontWeight: FontWeight.bold,
@@ -228,11 +229,11 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
 
     return Card(
       elevation: 0,
-      color: Colors.white,
+      color: context.appColors.surface,
       margin: const EdgeInsets.only(bottom: 12),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: Colors.grey.shade200),
+        side: BorderSide(color: context.appColors.border),
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
@@ -258,8 +259,8 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const CircleAvatar(
-                    backgroundColor: Color(0xFFEAF0FF),
+                  CircleAvatar(
+                    backgroundColor: context.appColors.blueTint,
                     child: Icon(
                       Icons.person_outline_rounded,
                       color: _primaryBlue,
@@ -272,7 +273,7 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
                       children: [
                         Text(
                           name,
-                          style: const TextStyle(
+                          style: TextStyle(
                             color: _darkText,
                             fontSize: 16,
                             fontWeight: FontWeight.bold,
@@ -283,7 +284,7 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
                           Text(
                             phone,
                             style: TextStyle(
-                              color: Colors.grey.shade600,
+                              color: context.appColors.muted,
                               fontSize: 13,
                             ),
                           ),
@@ -298,16 +299,16 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
                     ),
                     decoration: BoxDecoration(
                       color: active
-                          ? const Color(0xFFECFDF3)
-                          : const Color(0xFFFEF3F2),
+                          ? context.appColors.greenTint
+                          : context.appColors.redTint,
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: Text(
                       active ? 'ACTIVE' : 'INACTIVE',
                       style: TextStyle(
                         color: active
-                            ? const Color(0xFF067647)
-                            : const Color(0xFFB42318),
+                            ? context.appColors.success
+                            : context.appColors.danger,
                         fontSize: 10,
                         fontWeight: FontWeight.bold,
                       ),
@@ -329,15 +330,15 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
                           : 'Settled',
                       _money(balance.abs()),
                       balance > 0
-                          ? const Color(0xFFB42318)
-                          : const Color(0xFF067647),
+                          ? context.appColors.danger
+                          : context.appColors.success,
                     ),
                   ),
                   Expanded(
                     child: _amountColumn(
                       'Available credit',
                       _money(available),
-                      const Color(0xFF067647),
+                      context.appColors.success,
                     ),
                   ),
                 ],
@@ -345,7 +346,7 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
               const SizedBox(height: 12),
               Text(
                 'Credit limit: ${_money(limit)}',
-                style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+                style: TextStyle(color: context.appColors.muted, fontSize: 12),
               ),
             ],
           ),
@@ -360,7 +361,7 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
       children: [
         Text(
           label,
-          style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+          style: TextStyle(color: context.appColors.muted, fontSize: 12),
         ),
         const SizedBox(height: 5),
         Text(
@@ -387,10 +388,10 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(
+              Icon(
                 Icons.cloud_off_outlined,
                 size: 48,
-                color: Colors.grey,
+                color: context.appColors.muted,
               ),
               const SizedBox(height: 14),
               Text(_error!, textAlign: TextAlign.center),
@@ -410,9 +411,9 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
       return ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(24),
-        children: const [
+        children: [
           SizedBox(height: 70),
-          Icon(Icons.people_outline_rounded, size: 64, color: Colors.grey),
+          Icon(Icons.people_outline_rounded, size: 64, color: context.appColors.muted),
           SizedBox(height: 16),
           Text(
             'No creditor accounts found.',
@@ -442,7 +443,7 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(16),
         children: [
-          const Text(
+          Text(
             'Credit overview',
             style: TextStyle(
               color: _darkText,
@@ -463,15 +464,15 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
             value: _money(totalOutstanding),
             icon: Icons.account_balance_wallet_outlined,
             valueColor: totalOutstanding > 0
-                ? const Color(0xFFB42318)
+                ? context.appColors.danger
                 : totalOutstanding < 0
-                ? const Color(0xFF067647)
+                ? context.appColors.success
                 : null,
           ),
           const SizedBox(height: 20),
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Creditor accounts',
                   style: TextStyle(
@@ -491,7 +492,7 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
           if (_error != null) ...[
             Text(
               'Refresh failed: $_error',
-              style: const TextStyle(color: Color(0xFFB42318)),
+              style: TextStyle(color: context.appColors.danger),
             ),
             const SizedBox(height: 10),
           ],
@@ -504,9 +505,9 @@ class _CreditorsScreenState extends State<CreditorsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF5F7FB),
+      backgroundColor: context.appColors.background,
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: context.appColors.surface,
         foregroundColor: _darkText,
         elevation: 0,
         title: const Text(

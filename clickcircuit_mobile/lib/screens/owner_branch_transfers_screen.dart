@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app_colors.dart';
 import '../services/app_error_handler.dart';
 
 import '../services/platform_admin_api.dart';
@@ -16,8 +17,8 @@ class OwnerBranchTransfersScreen extends StatefulWidget {
 
 class _OwnerBranchTransfersScreenState
     extends State<OwnerBranchTransfersScreen> {
-  static const Color primaryBlue = Color(0xFF155EEF);
-  static const Color darkText = Color(0xFF172033);
+  Color get primaryBlue => context.appColors.primary;
+  Color get darkText => context.appColors.ink;
 
   late final String _token;
 
@@ -122,8 +123,8 @@ class _OwnerBranchTransfersScreenState
             FilledButton(
               style: FilledButton.styleFrom(
                 backgroundColor: decision == 'approved'
-                    ? const Color(0xFF067647)
-                    : const Color(0xFFB42318),
+                    ? context.appColors.success
+                    : context.appColors.danger,
               ),
               onPressed: () {
                 Navigator.of(dialogContext).pop(notesController.text.trim());
@@ -172,13 +173,13 @@ class _OwnerBranchTransfersScreenState
   Color _statusColor(String status) {
     switch (status.toLowerCase()) {
       case 'pending':
-        return const Color(0xFFB54708);
+        return context.appColors.warning;
       case 'approved':
-        return const Color(0xFF067647);
+        return context.appColors.success;
       case 'rejected':
-        return const Color(0xFFB42318);
+        return context.appColors.danger;
       default:
-        return Colors.grey;
+        return context.appColors.muted;
     }
   }
 
@@ -224,10 +225,10 @@ class _OwnerBranchTransfersScreenState
     return Card(
       margin: const EdgeInsets.only(bottom: 16),
       elevation: 0,
-      color: Colors.white,
+      color: context.appColors.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: Colors.grey.shade200),
+        side: BorderSide(color: context.appColors.border),
       ),
       child: Padding(
         padding: const EdgeInsets.all(18),
@@ -241,10 +242,10 @@ class _OwnerBranchTransfersScreenState
                   width: 44,
                   height: 44,
                   decoration: BoxDecoration(
-                    color: const Color(0xFFEAF0FF),
+                    color: context.appColors.blueTint,
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Icon(
+                  child: Icon(
                     Icons.swap_horiz_rounded,
                     color: primaryBlue,
                   ),
@@ -256,7 +257,7 @@ class _OwnerBranchTransfersScreenState
                     children: [
                       Text(
                         employee,
-                        style: const TextStyle(
+                        style: TextStyle(
                           color: darkText,
                           fontSize: 17,
                           fontWeight: FontWeight.bold,
@@ -266,7 +267,7 @@ class _OwnerBranchTransfersScreenState
                       Text(
                         'Requested by $requestedBy',
                         style: TextStyle(
-                          color: Colors.grey.shade600,
+                          color: context.appColors.muted,
                           fontSize: 12,
                         ),
                       ),
@@ -293,7 +294,7 @@ class _OwnerBranchTransfersScreenState
               Text(
                 'Decision notes',
                 style: TextStyle(
-                  color: Colors.grey.shade600,
+                  color: context.appColors.muted,
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
                 ),
@@ -311,7 +312,7 @@ class _OwnerBranchTransfersScreenState
                       icon: const Icon(Icons.close_rounded),
                       label: const Text('Reject'),
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFFB42318),
+                        foregroundColor: context.appColors.danger,
                       ),
                     ),
                   ),
@@ -322,7 +323,7 @@ class _OwnerBranchTransfersScreenState
                       icon: const Icon(Icons.check_rounded),
                       label: const Text('Approve'),
                       style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF067647),
+                        backgroundColor: Color(0xFF067647),
                       ),
                     ),
                   ),
@@ -343,7 +344,7 @@ class _OwnerBranchTransfersScreenState
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon, size: 20, color: Colors.grey.shade600),
+        Icon(icon, size: 20, color: context.appColors.muted),
         const SizedBox(width: 10),
         Expanded(
           child: Column(
@@ -351,12 +352,12 @@ class _OwnerBranchTransfersScreenState
             children: [
               Text(
                 label,
-                style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                style: TextStyle(color: context.appColors.muted, fontSize: 12),
               ),
               const SizedBox(height: 3),
               Text(
                 branch,
-                style: const TextStyle(
+                style: TextStyle(
                   color: darkText,
                   fontWeight: FontWeight.w600,
                 ),
@@ -380,9 +381,9 @@ class _OwnerBranchTransfersScreenState
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(
+              Icon(
                 Icons.error_outline,
-                color: Color(0xFFB42318),
+                color: context.appColors.danger,
                 size: 42,
               ),
               const SizedBox(height: 12),
@@ -409,7 +410,7 @@ class _OwnerBranchTransfersScreenState
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.all(24),
-          children: const [
+          children: [
             SizedBox(height: 90),
             Icon(Icons.swap_horiz_rounded, size: 60, color: Color(0xFF98A2B3)),
             SizedBox(height: 16),
@@ -442,12 +443,12 @@ class _OwnerBranchTransfersScreenState
           Container(
             padding: const EdgeInsets.all(18),
             decoration: BoxDecoration(
-              color: const Color(0xFFEAF0FF),
+              color: context.appColors.blueTint,
               borderRadius: BorderRadius.circular(16),
             ),
             child: Row(
               children: [
-                const Icon(
+                Icon(
                   Icons.pending_actions_rounded,
                   color: primaryBlue,
                   size: 30,
@@ -457,7 +458,7 @@ class _OwnerBranchTransfersScreenState
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
+                      Text(
                         'Pending approvals',
                         style: TextStyle(
                           color: darkText,
@@ -467,7 +468,7 @@ class _OwnerBranchTransfersScreenState
                       const SizedBox(height: 4),
                       Text(
                         '$pendingCount awaiting your decision',
-                        style: const TextStyle(
+                        style: TextStyle(
                           color: primaryBlue,
                           fontSize: 20,
                           fontWeight: FontWeight.bold,
@@ -485,7 +486,7 @@ class _OwnerBranchTransfersScreenState
             ),
           ),
           const SizedBox(height: 22),
-          const Text(
+          Text(
             'Transfer history',
             style: TextStyle(
               fontSize: 19,

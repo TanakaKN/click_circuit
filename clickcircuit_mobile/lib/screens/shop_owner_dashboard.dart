@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../app_colors.dart';
 import '../services/daily_repayments_api.dart';
 import '../services/local_auth_service.dart';
 import '../services/offline_store.dart';
@@ -21,6 +22,7 @@ import 'stock_transfers_screen.dart';
 import 'login_screen.dart';
 import 'owner_branch_transfers_screen.dart';
 import 'printer_settings_screen.dart';
+import 'appearance_selector.dart';
 import 'product_management_screen.dart';
 import 'sales_records_screen.dart';
 
@@ -34,8 +36,8 @@ class ShopOwnerDashboard extends StatefulWidget {
 }
 
 class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
-  static const Color primaryBlue = Color(0xFF155EEF);
-  static const Color darkText = Color(0xFF172033);
+  Color get primaryBlue => context.appColors.primary;
+  Color get darkText => context.appColors.ink;
 
   late final String _token;
 
@@ -748,13 +750,13 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
   Color _statusColor(String status) {
     switch (status.toLowerCase()) {
       case 'active':
-        return const Color(0xFF067647);
+        return context.appColors.success;
       case 'suspended':
-        return const Color(0xFFB54708);
+        return context.appColors.warning;
       case 'closed':
-        return const Color(0xFFB42318);
+        return context.appColors.danger;
       default:
-        return Colors.grey;
+        return context.appColors.muted;
     }
   }
 
@@ -788,11 +790,11 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
 
     return Card(
       elevation: 0,
-      color: Colors.white,
+      color: context.appColors.surface,
       margin: const EdgeInsets.only(bottom: 14),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: Colors.grey.shade200),
+        side: BorderSide(color: context.appColors.border),
       ),
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -806,10 +808,10 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                   width: 44,
                   height: 44,
                   decoration: BoxDecoration(
-                    color: const Color(0xFFEAF0FF),
+                    color: context.appColors.blueTint,
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Icon(
+                  child: Icon(
                     Icons.storefront_rounded,
                     color: primaryBlue,
                     size: 25,
@@ -824,7 +826,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                         name,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.bold,
                           color: darkText,
@@ -833,8 +835,8 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                       const SizedBox(height: 4),
                       Text(
                         'Code: $code',
-                        style: const TextStyle(
-                          color: Colors.grey,
+                        style: TextStyle(
+                          color: context.appColors.muted,
                           fontSize: 13,
                         ),
                       ),
@@ -870,11 +872,11 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
 
     return Card(
       elevation: 0,
-      color: Colors.white,
+      color: context.appColors.surface,
       margin: const EdgeInsets.only(bottom: 12),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: Colors.grey.shade200),
+        side: BorderSide(color: context.appColors.border),
       ),
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -888,7 +890,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                   width: 42,
                   height: 42,
                   decoration: BoxDecoration(
-                    color: const Color(0xFFFFF1E5),
+                    color: context.appColors.amberTint,
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: const Icon(
@@ -904,7 +906,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                     children: [
                       Text(
                         name,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.bold,
                           color: darkText,
@@ -913,8 +915,8 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                       const SizedBox(height: 4),
                       Text(
                         'Code: $code',
-                        style: const TextStyle(
-                          color: Colors.grey,
+                        style: TextStyle(
+                          color: context.appColors.muted,
                           fontSize: 13,
                         ),
                       ),
@@ -927,7 +929,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                     onPressed: _updatingBranch
                         ? null
                         : () => _showEditBranchDialog(branch),
-                    icon: const Icon(Icons.edit_outlined, color: primaryBlue),
+                    icon: Icon(Icons.edit_outlined, color: primaryBlue),
                   ),
                 _statusBadge(status),
                 const SizedBox(width: 4),
@@ -962,11 +964,11 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                         child: Text('Close branch'),
                       ),
                     const PopupMenuDivider(),
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'delete',
                       child: Text(
                         'Permanently delete',
-                        style: TextStyle(color: Color(0xFFB42318)),
+                        style: TextStyle(color: context.appColors.danger),
                       ),
                     ),
                   ],
@@ -994,12 +996,12 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 18, color: Colors.grey.shade600),
+          Icon(icon, size: 18, color: context.appColors.muted),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
               value,
-              style: const TextStyle(color: Color(0xFF475467), fontSize: 13),
+              style: TextStyle(color: context.appColors.muted, fontSize: 13),
             ),
           ),
         ],
@@ -1054,9 +1056,9 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.store_mall_directory_outlined, color: Color(0xFF155EEF)),
+            Icon(Icons.store_mall_directory_outlined, color: context.appColors.primary),
             SizedBox(width: 10),
             Expanded(child: Text('Branch Limit Reached')),
           ],
@@ -1067,7 +1069,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'Your current DewlitePOS branch allowance has been reached. '
+                'Your current DewLitePOS branch allowance has been reached. '
                 'To open another location, request additional branches from '
                 'the Platform Administrator.',
                 style: TextStyle(height: 1.45),
@@ -1077,7 +1079,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                 width: double.infinity,
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF1F5FF),
+                  color: context.appColors.blueTint,
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Column(
@@ -1090,7 +1092,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                     const SizedBox(height: 4),
                     Text(
                       'Approved allowance: $limit',
-                      style: const TextStyle(color: Color(0xFF475467)),
+                      style: TextStyle(color: context.appColors.muted),
                     ),
                   ],
                 ),
@@ -1135,7 +1137,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text('Branch created successfully.'),
           backgroundColor: Color(0xFF067647),
         ),
@@ -1156,7 +1158,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Could not create branch: $message'),
-            backgroundColor: const Color(0xFFB42318),
+            backgroundColor: Color(0xFFB42318),
           ),
         );
       }
@@ -1186,7 +1188,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
   ) async {
     if (branchId.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text('Cannot edit this branch: its ID is missing.'),
           backgroundColor: Color(0xFFB42318),
         ),
@@ -1213,7 +1215,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text('Branch details updated successfully.'),
           backgroundColor: Color(0xFF067647),
         ),
@@ -1230,7 +1232,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Could not update branch: $message'),
-          backgroundColor: const Color(0xFFB42318),
+          backgroundColor: Color(0xFFB42318),
         ),
       );
     } finally {
@@ -1279,7 +1281,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
           content: Text(
             result['message']?.toString() ?? 'Branch deleted and archived.',
           ),
-          backgroundColor: const Color(0xFF067647),
+          backgroundColor: Color(0xFF067647),
         ),
       );
       await _loadBranches();
@@ -1290,7 +1292,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Could not delete branch: $message'),
-          backgroundColor: const Color(0xFFB42318),
+          backgroundColor: Color(0xFFB42318),
         ),
       );
     } finally {
@@ -1322,7 +1324,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
           content: Text(
             result['message']?.toString() ?? 'Branch status updated.',
           ),
-          backgroundColor: const Color(0xFF067647),
+          backgroundColor: Color(0xFF067647),
         ),
       );
       await _loadBranches();
@@ -1351,7 +1353,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Expanded(
+            Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -1366,7 +1368,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                   SizedBox(height: 6),
                   Text(
                     'Manage the locations belonging to your main shop.',
-                    style: TextStyle(color: Colors.grey, fontSize: 13),
+                    style: TextStyle(color: context.appColors.muted, fontSize: 13),
                   ),
                 ],
               ),
@@ -1382,7 +1384,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
         const SizedBox(height: 14),
         Card(
           elevation: 0,
-          color: const Color(0xFFEAF0FF),
+          color: context.appColors.blueTint,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
           ),
@@ -1390,7 +1392,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
             padding: const EdgeInsets.all(14),
             child: Row(
               children: [
-                const Icon(
+                Icon(
                   Icons.account_balance_outlined,
                   color: primaryBlue,
                   size: 25,
@@ -1400,17 +1402,17 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
+                      Text(
                         'Main shop',
                         style: TextStyle(
                           fontSize: 12,
-                          color: Color(0xFF475467),
+                          color: context.appColors.muted,
                         ),
                       ),
                       const SizedBox(height: 3),
                       Text(
                         mainShopName,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontWeight: FontWeight.bold,
                           color: darkText,
                         ),
@@ -1423,15 +1425,15 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                   children: [
                     Text(
                       '${_branches.length}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 21,
                         color: primaryBlue,
                       ),
                     ),
-                    const Text(
+                    Text(
                       'Branches',
-                      style: TextStyle(color: Color(0xFF475467), fontSize: 11),
+                      style: TextStyle(color: context.appColors.muted, fontSize: 11),
                     ),
                   ],
                 ),
@@ -1452,7 +1454,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                 Text(
                   _branchError!,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: Color(0xFFB42318)),
+                  style: TextStyle(color: context.appColors.danger),
                 ),
                 const SizedBox(height: 10),
                 OutlinedButton.icon(
@@ -1464,11 +1466,11 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
             ),
           )
         else if (_branches.isEmpty)
-          const Padding(
+          Padding(
             padding: EdgeInsets.symmetric(vertical: 28),
             child: Column(
               children: [
-                Icon(Icons.store_outlined, size: 48, color: Colors.grey),
+                Icon(Icons.store_outlined, size: 48, color: context.appColors.muted),
                 SizedBox(height: 10),
                 Text(
                   'No branches yet.',
@@ -1481,7 +1483,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                 Text(
                   'Use Add to register your first branch.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.grey),
+                  style: TextStyle(color: context.appColors.muted),
                 ),
               ],
             ),
@@ -1494,7 +1496,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
               padding: const EdgeInsets.only(bottom: 12),
               child: Text(
                 'Refresh warning: $_branchError',
-                style: const TextStyle(color: Color(0xFFB42318)),
+                style: TextStyle(color: context.appColors.danger),
               ),
             ),
         ],
@@ -1554,11 +1556,11 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
   }) {
     return Card(
       elevation: 0,
-      color: Colors.white,
+      color: context.appColors.surface,
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: Colors.grey.shade200),
+        side: BorderSide(color: context.appColors.border),
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
@@ -1579,7 +1581,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
               const SizedBox(height: 9),
               Text(
                 title,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.bold,
                   color: darkText,
@@ -1594,12 +1596,12 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                   style: TextStyle(
                     fontSize: 11,
                     height: 1.25,
-                    color: Colors.grey.shade600,
+                    color: context.appColors.muted,
                   ),
                 ),
               ),
               const SizedBox(height: 4),
-              const Align(
+              Align(
                 alignment: Alignment.bottomRight,
                 child: Icon(
                   Icons.arrow_forward_rounded,
@@ -1696,7 +1698,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Expanded(
+            Expanded(
               child: Text(
                 "Today's Financial Overview",
                 style: TextStyle(
@@ -1708,14 +1710,14 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
             ),
             Text(
               today,
-              style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+              style: TextStyle(color: context.appColors.muted, fontSize: 12),
             ),
           ],
         ),
         const SizedBox(height: 5),
         Text(
           'Combined totals for all your shops and branches. Historical figures belong under Reports.',
-          style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+          style: TextStyle(color: context.appColors.muted, fontSize: 12),
         ),
         const SizedBox(height: 14),
         LayoutBuilder(
@@ -1732,7 +1734,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                   width: cardWidth,
                   icon: Icons.point_of_sale_rounded,
                   title: 'Cash sales today',
-                  color: const Color(0xFF067647),
+                  color: context.appColors.success,
                   value: _cashSalesTodayDisplay(),
                   footer: 'Cash checkout sales only',
                   onTap: () => setState(() => _selectedSection = 3),
@@ -1741,7 +1743,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                   width: cardWidth,
                   icon: Icons.receipt_long_outlined,
                   title: 'Credit sales today',
-                  color: const Color(0xFFB54708),
+                  color: context.appColors.warning,
                   value: _creditSalesTodayDisplay(),
                   footer: 'New credit sales; excludes repayments',
                   onTap: () => setState(() => _selectedSection = 3),
@@ -1766,7 +1768,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                   width: cardWidth,
                   icon: Icons.receipt_long_rounded,
                   title: 'Expenses today',
-                  color: const Color(0xFFB54708),
+                  color: context.appColors.warning,
                   value: _todaySalesLoading
                       ? 'Loading'
                       : _todaySales == null
@@ -1780,7 +1782,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                   width: cardWidth,
                   icon: Icons.account_balance_wallet_outlined,
                   title: 'Drawings today',
-                  color: const Color(0xFFB42318),
+                  color: context.appColors.danger,
                   value: _todaySalesLoading
                       ? 'Loading'
                       : _todaySales == null
@@ -1794,7 +1796,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                   width: cardWidth,
                   icon: Icons.trending_up,
                   title: 'Net profit today',
-                  color: const Color(0xFF067647),
+                  color: context.appColors.success,
                   value: _netProfitDisplay(),
                   footer: _netProfitExplanation(),
                 ),
@@ -1818,7 +1820,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                   width: cardWidth,
                   icon: Icons.assessment_outlined,
                   title: 'Business Value',
-                  color: const Color(0xFF067647),
+                  color: context.appColors.success,
                   value: _businessValueDisplay(),
                   footer: _todaySales?['stock_cost_complete'] == false
                       ? 'Add missing stock cost prices'
@@ -1832,7 +1834,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(Icons.info_outline, size: 16, color: Colors.grey.shade600),
+            Icon(Icons.info_outline, size: 16, color: context.appColors.muted),
             const SizedBox(width: 6),
             Expanded(
               child: Text(
@@ -1840,7 +1842,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                     'Gross sales exclude drawings. Expenses reduce net profit; drawings reduce cash only.',
                 style: TextStyle(
                   fontSize: 11,
-                  color: Colors.grey.shade600,
+                  color: context.appColors.muted,
                   height: 1.35,
                 ),
               ),
@@ -1871,9 +1873,9 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
           child: Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: context.appColors.surface,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: Colors.grey.shade200),
+              border: Border.all(color: context.appColors.border),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1884,7 +1886,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                   value ?? '—',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.bold,
                     color: darkText,
@@ -1893,7 +1895,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                 const SizedBox(height: 3),
                 Text(
                   title,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
                     color: darkText,
@@ -1902,7 +1904,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                 const SizedBox(height: 3),
                 Text(
                   footer,
-                  style: TextStyle(fontSize: 10, color: Colors.grey.shade600),
+                  style: TextStyle(fontSize: 10, color: context.appColors.muted),
                 ),
               ],
             ),
@@ -1921,8 +1923,8 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
           width: double.infinity,
           padding: const EdgeInsets.all(22),
           decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              colors: [Color(0xFF155EEF), Color(0xFF1849A9)],
+            gradient: LinearGradient(
+              colors: const [Color(0xFF155EEF), Color(0xFF1849A9)],
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
             ),
@@ -1960,7 +1962,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
         const SizedBox(height: 24),
         _buildTodayFinancialOverview(),
         const SizedBox(height: 28),
-        const Text(
+        Text(
           'Manage your business',
           style: TextStyle(
             fontSize: 19,
@@ -2025,7 +2027,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                     title: 'DAILY CASH ACCOUNTS',
                     description:
                         'Review Teller cashboxes and credit sales by branch and date.',
-                    color: const Color(0xFF155EEF),
+                    color: context.appColors.primary,
                     onTap: () {
                       Navigator.of(context).push(
                         MaterialPageRoute<void>(
@@ -2045,7 +2047,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                     icon: Icons.payments_outlined,
                     title: 'Expenses & Drawings',
                     description: 'Record cash expenses and owner drawings.',
-                    color: const Color(0xFFB54708),
+                    color: context.appColors.warning,
                     onTap: _openOwnerCashOut,
                   ),
                 ),
@@ -2121,7 +2123,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                     icon: Icons.inventory_2_outlined,
                     title: 'Stock Receiving',
                     description: 'Receive new stock into a selected branch.',
-                    color: const Color(0xFF067647),
+                    color: context.appColors.success,
                     onTap: _openOwnerStockReceiving,
                   ),
                 ),
@@ -2159,7 +2161,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                     title: 'Reports',
                     description:
                         'Review sales, expenses and drawings from other days.',
-                    color: const Color(0xFF475467),
+                    color: context.appColors.muted,
                     onTap: () => setState(() => _selectedSection = 3),
                   ),
                 ),
@@ -2171,7 +2173,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                     title: 'Creditor Accounts',
                     description:
                         'View customer credit balances, limits and available credit.',
-                    color: const Color(0xFFB54708),
+                    color: context.appColors.warning,
                     onTap: _openCreditors,
                   ),
                 ),
@@ -2193,7 +2195,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                     icon: Icons.category_outlined,
                     title: 'Cash-out categories',
                     description: 'Manage expense and drawing categories.',
-                    color: const Color(0xFF64748B),
+                    color: context.appColors.muted,
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
                         builder: (_) => CashOutScreen(
@@ -2211,7 +2213,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                     icon: Icons.settings_outlined,
                     title: 'Account & Settings',
                     description: 'Account security and sign-out options.',
-                    color: const Color(0xFF64748B),
+                    color: context.appColors.muted,
                     onTap: () => setState(() => _selectedSection = 5),
                   ),
                 ),
@@ -2223,7 +2225,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
           const SizedBox(height: 16),
           Text(
             'Dashboard refresh failed: $_error',
-            style: const TextStyle(color: Color(0xFFB42318)),
+            style: TextStyle(color: context.appColors.danger),
           ),
         ],
         if (_loading)
@@ -2398,7 +2400,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
           currentlyActive ? 'Deactivate staff?' : 'Reactivate staff?',
         ),
         content: Text(
-          '${staff['username'] ?? 'This staff member'} will ${currentlyActive ? 'lose access to' : 'regain access to'} DewlitePOS.',
+          '${staff['username'] ?? 'This staff member'} will ${currentlyActive ? 'lose access to' : 'regain access to'} DewLitePOS.',
         ),
         actions: [
           TextButton(
@@ -2581,7 +2583,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
       children: [
         Row(
           children: [
-            const Expanded(
+            Expanded(
               child: Text(
                 'Staff accounts',
                 style: TextStyle(
@@ -2669,7 +2671,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
         const SizedBox(height: 8),
         Text(
           'Staff are deactivated rather than deleted so their activity and audit history can be retained.',
-          style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+          style: TextStyle(color: context.appColors.muted, fontSize: 12),
         ),
       ],
     );
@@ -2689,7 +2691,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
             Expanded(
               child: Text(
                 title,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 21,
                   fontWeight: FontWeight.bold,
                   color: darkText,
@@ -2788,6 +2790,8 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                   ),
                 ),
                 const SizedBox(height: 24),
+                const AppearanceSelector(),
+                const SizedBox(height: 24),
                 const Text(
                   'Operating hours (all branches)',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
@@ -2881,7 +2885,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                 const SizedBox(height: 6),
                 Text(
                   'If approved, all shop and staff access will be disabled.',
-                  style: TextStyle(color: Colors.grey.shade700),
+                  style: TextStyle(color: context.appColors.muted),
                 ),
                 if (_closureRequest?['status'] == 'pending') ...[
                   const SizedBox(height: 10),
@@ -2942,7 +2946,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                 Text(
                   'Permanently remove operational records while preserving '
                   'your shop registration, branches, and owner account.',
-                  style: TextStyle(color: Colors.red.shade700),
+                  style: TextStyle(color: context.appColors.danger),
                 ),
                 const SizedBox(height: 8),
                 Align(
@@ -3009,10 +3013,10 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
   }) {
     return Card(
       elevation: 0,
-      color: Colors.white,
+      color: context.appColors.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: Colors.grey.shade200),
+        side: BorderSide(color: context.appColors.border),
       ),
       child: Padding(
         padding: const EdgeInsets.all(20),
@@ -3023,7 +3027,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
             const SizedBox(height: 14),
             Text(
               title,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 17,
                 fontWeight: FontWeight.bold,
                 color: darkText,
@@ -3032,7 +3036,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
             const SizedBox(height: 8),
             Text(
               message,
-              style: TextStyle(color: Colors.grey.shade700, height: 1.45),
+              style: TextStyle(color: context.appColors.muted, height: 1.45),
             ),
             if (action != null) ...[const SizedBox(height: 18), action],
           ],
@@ -3059,9 +3063,9 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
         if (!didPop) _handleBackNavigation();
       },
       child: Scaffold(
-        backgroundColor: const Color(0xFFF5F7FB),
+        backgroundColor: context.appColors.background,
         appBar: AppBar(
-          backgroundColor: Colors.white,
+          backgroundColor: context.appColors.surface,
           foregroundColor: darkText,
           elevation: 0,
           title: Text(
@@ -3082,10 +3086,10 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(
+                        Icon(
                           Icons.cloud_off_rounded,
                           size: 54,
-                          color: Colors.grey,
+                          color: context.appColors.muted,
                         ),
                         const SizedBox(height: 16),
                         Text(_error!, textAlign: TextAlign.center),
@@ -3513,7 +3517,7 @@ class _DeleteBranchDialogState extends State<_DeleteBranchDialog> {
         ),
         FilledButton(
           style: FilledButton.styleFrom(
-            backgroundColor: const Color(0xFFB42318),
+            backgroundColor: Color(0xFFB42318),
           ),
           onPressed: reasonIsEmpty
               ? null

@@ -87,6 +87,12 @@ class _BranchStockReceivingScreenState
     }
   }
 
+  void _selectProduct(String? value) {
+    setState(() => _selectedId = value);
+    // The selection is stored in _selectedId, so clearing the filter keeps it.
+    if (value != null) _search.clear();
+  }
+
   Future<void> _receive() async {
     if (_saving || !_formKey.currentState!.validate()) return;
     final product = _products.where((p) => p['id']?.toString() == _selectedId);
@@ -211,7 +217,7 @@ class _BranchStockReceivingScreenState
     final filtered = _products.where((p) {
       final text = '${p['name'] ?? ''} ${p['sku'] ?? ''} ${p['barcode'] ?? ''}'
           .toLowerCase();
-      return text.contains(query);
+      return text.contains(query) || p['id']?.toString() == _selectedId;
     }).toList();
     return Scaffold(
       appBar: AppBar(title: const Text('Stock Receiving')),
@@ -276,7 +282,7 @@ class _BranchStockReceivingScreenState
                             .toList(),
                         onChanged: _saving || _pendingReceivePayload != null
                             ? null
-                            : (value) => setState(() => _selectedId = value),
+                            : _selectProduct,
                         validator: (value) =>
                             value == null ? 'Select a product.' : null,
                       ),

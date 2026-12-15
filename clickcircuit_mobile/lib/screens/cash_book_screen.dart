@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app_colors.dart';
 import '../services/app_error_handler.dart';
 
 import '../services/cash_book_api.dart';
@@ -140,7 +141,7 @@ class _CashBookScreenState extends State<CashBookScreen> {
                     const SizedBox(height: 8),
                     Text(
                       validation!,
-                      style: const TextStyle(color: Colors.red),
+                      style: TextStyle(color: context.appColors.danger),
                     ),
                   ],
                 ],
@@ -355,7 +356,7 @@ class _CashBookScreenState extends State<CashBookScreen> {
                       padding: const EdgeInsets.only(bottom: 12),
                       child: Text(
                         _error!,
-                        style: const TextStyle(color: Colors.red),
+                        style: TextStyle(color: context.appColors.danger),
                       ),
                     ),
                   Card(

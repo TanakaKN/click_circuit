@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app_colors.dart';
 import '../services/app_error_handler.dart';
 import '../services/creditors_api.dart';
 import '../services/offline_store.dart';
@@ -255,7 +256,7 @@ class _StockTransfersScreenState extends State<StockTransfersScreen> {
                   : () async {
                       final changed = await Navigator.of(context).push<bool>(
                         MaterialPageRoute(
-                          builder: (_) => _NewStockTransferScreen(
+                          builder: (_) => NewStockTransferScreen(
                             token: widget.token,
                             branches: _branches,
                             creditors: _creditors,
@@ -444,7 +445,7 @@ class _StockTransfersScreenState extends State<StockTransfersScreen> {
                           ),
                           Text(
                             transfer['status']?.toString() ?? '',
-                            style: const TextStyle(color: Color(0xFF067647)),
+                            style: TextStyle(color: context.appColors.success),
                           ),
                         ],
                       ),
@@ -471,25 +472,26 @@ class _DraftTransferItem {
   double get total => unitCost * numericQuantity;
 }
 
-class _NewStockTransferScreen extends StatefulWidget {
+class NewStockTransferScreen extends StatefulWidget {
   final String token;
   final List<Map<String, dynamic>> branches;
   final List<Map<String, dynamic>> creditors;
 
-  const _NewStockTransferScreen({
+  const NewStockTransferScreen({
+    super.key,
     required this.token,
     required this.branches,
     required this.creditors,
   });
 
   @override
-  State<_NewStockTransferScreen> createState() =>
-      _NewStockTransferScreenState();
+  State<NewStockTransferScreen> createState() => _NewStockTransferScreenState();
 }
 
-class _NewStockTransferScreenState extends State<_NewStockTransferScreen> {
+class _NewStockTransferScreenState extends State<NewStockTransferScreen> {
   final _quantityController = TextEditingController();
   final _reasonController = TextEditingController();
+  final _productSearchController = TextEditingController();
   String _transferType = 'branch_to_branch';
   String? _sourceBranchId;
   String? _destinationBranchId;
@@ -526,7 +528,14 @@ class _NewStockTransferScreenState extends State<_NewStockTransferScreen> {
   void dispose() {
     _quantityController.dispose();
     _reasonController.dispose();
+    _productSearchController.dispose();
     super.dispose();
+  }
+
+  void _selectProduct(String? value) {
+    setState(() => _productId = value);
+    // _productId holds the selection, so clearing the filter keeps it.
+    if (value != null) _productSearchController.clear();
   }
 
   Future<void> _loadData() async {
@@ -853,16 +862,27 @@ class _NewStockTransferScreenState extends State<_NewStockTransferScreen> {
           ),
         )
         .toList();
-    final productRows = _availableProducts.map((product) {
-      final stock = _stockFor(_id(product['id']));
-      return DropdownMenuItem(
-        value: _id(product['id']),
-        child: Text(
-          '${product['name']} · ${ClickCircuitFormatters.stock(stock?['quantity'])} available',
-          overflow: TextOverflow.ellipsis,
-        ),
-      );
-    }).toList();
+    final productQuery = _productSearchController.text.trim().toLowerCase();
+    final productRows = _availableProducts
+        .where((product) {
+          if (_id(product['id']) == _productId) return true;
+          final text =
+              '${product['name'] ?? ''} ${product['sku'] ?? ''} '
+                      '${product['barcode'] ?? ''}'
+                  .toLowerCase();
+          return text.contains(productQuery);
+        })
+        .map((product) {
+          final stock = _stockFor(_id(product['id']));
+          return DropdownMenuItem(
+            value: _id(product['id']),
+            child: Text(
+              '${product['name']} · ${ClickCircuitFormatters.stock(stock?['quantity'])} available',
+              overflow: TextOverflow.ellipsis,
+            ),
+          );
+        })
+        .toList();
     final creditorRows = widget.creditors
         .map(
           (creditor) => DropdownMenuItem(
@@ -885,7 +905,7 @@ class _NewStockTransferScreenState extends State<_NewStockTransferScreen> {
                   children: [
                     if (_error != null) ...[
                       Card(
-                        color: const Color(0xFFFFF4ED),
+                        color: context.appColors.amberTint,
                         child: Padding(
                           padding: const EdgeInsets.all(12),
                           child: Text(_error!),
@@ -913,6 +933,7 @@ class _NewStockTransferScreenState extends State<_NewStockTransferScreen> {
                                   _destinationBranchId = null;
                                   _items.clear();
                                   _productId = null;
+                                  _productSearchController.clear();
                                 }),
                               ),
                             ),
@@ -974,6 +995,16 @@ class _NewStockTransferScreenState extends State<_NewStockTransferScreen> {
                       ),
                     ),
                     const SizedBox(height: 8),
+                    TextField(
+                      controller: _productSearchController,
+                      enabled: !_submitting && !_uncertain,
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(
+                        labelText: 'Search products by name, SKU or barcode',
+                        prefixIcon: Icon(Icons.search),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
                     LayoutBuilder(
                       builder: (context, constraints) {
                         final compact = constraints.maxWidth < 620;
@@ -986,7 +1017,7 @@ class _NewStockTransferScreenState extends State<_NewStockTransferScreen> {
                           items: productRows,
                           onChanged: _submitting || _uncertain
                               ? null
-                              : (value) => setState(() => _productId = value),
+                              : _selectProduct,
                         );
                         final quantityField = TextField(
                           controller: _quantityController,

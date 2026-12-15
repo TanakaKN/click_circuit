@@ -1,6 +1,6 @@
 {
-    "name": "DewlitePOS",
-    "short_name": "DewlitePOS",
+    "name": "DewLitePOS",
+    "short_name": "DewLitePOS",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0B1D33",

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app_colors.dart';
 import '../services/app_error_handler.dart';
 import '../services/platform_admin_api.dart';
 import '../utils/clickcircuit_formatters.dart';
@@ -113,8 +114,8 @@ class _ProductStockHistoryScreenState extends State<ProductStockHistoryScreen> {
         double.tryParse(movement['quantity_change']?.toString() ?? '') ?? 0;
     final balance = movement['quantity_after']?.toString() ?? '—';
     final color = change >= 0
-        ? const Color(0xFF067647)
-        : const Color(0xFFB42318);
+        ? context.appColors.success
+        : context.appColors.danger;
     final details = <String>[
       movement['movement_type_display']?.toString() ?? '',
       movement['branch_name']?.toString() ?? '',
@@ -198,11 +199,11 @@ class _ProductStockHistoryScreenState extends State<ProductStockHistoryScreen> {
                 children: [
                   Text(
                     '$_count recorded movements · newest first',
-                    style: const TextStyle(color: Color(0xFF667085)),
+                    style: TextStyle(color: context.appColors.muted),
                   ),
                   if (_historyLimitation != null)
                     Card(
-                      color: const Color(0xFFFFF4E5),
+                      color: context.appColors.amberTint,
                       child: Padding(
                         padding: const EdgeInsets.all(12),
                         child: Text(
@@ -216,7 +217,7 @@ class _ProductStockHistoryScreenState extends State<ProductStockHistoryScreen> {
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       child: Text(
                         'Could not load additional history: $_error',
-                        style: const TextStyle(color: Color(0xFFB42318)),
+                        style: TextStyle(color: context.appColors.danger),
                       ),
                     ),
                   if (_movements.isEmpty)

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app_colors.dart';
 import '../services/app_error_handler.dart';
 
 import '../services/creditors_api.dart';
@@ -229,11 +230,11 @@ class _BranchManagerDailyFiguresState extends State<BranchManagerDailyFigures> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (widget.branchId.trim().isEmpty)
-          const Padding(
-            padding: EdgeInsets.only(bottom: 10),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
             child: Text(
               'No assigned branch ID was provided. Check the staff branch assignment.',
-              style: TextStyle(color: Colors.red),
+              style: TextStyle(color: context.appColors.danger),
             ),
           ),
         Row(
@@ -296,9 +297,9 @@ class _BranchManagerDailyFiguresState extends State<BranchManagerDailyFigures> {
               : 'No outstanding creditor balance',
           error: _creditorError,
           amountColor: creditorBalance > 0
-              ? const Color(0xFFB42318)
+              ? context.appColors.danger
               : creditorBalance < 0
-              ? const Color(0xFF067647)
+              ? context.appColors.success
               : null,
         ),
         const SizedBox(height: 8),
@@ -308,7 +309,7 @@ class _BranchManagerDailyFiguresState extends State<BranchManagerDailyFigures> {
           amount: expenseTotal,
           subtitle: 'Expenses reduce net profit',
           error: _salesError,
-          amountColor: const Color(0xFFB54708),
+          amountColor: context.appColors.warning,
         ),
         const SizedBox(height: 8),
         _summaryCard(
@@ -317,7 +318,7 @@ class _BranchManagerDailyFiguresState extends State<BranchManagerDailyFigures> {
           amount: drawingTotal,
           subtitle: 'Cash withdrawn, not a business expense',
           error: _salesError,
-          amountColor: const Color(0xFFB42318),
+          amountColor: context.appColors.danger,
         ),
         const SizedBox(height: 8),
         _summaryCard(
@@ -332,7 +333,7 @@ class _BranchManagerDailyFiguresState extends State<BranchManagerDailyFigures> {
               ? 'Sales less recorded cost and expenses'
               : 'Requires complete product cost data',
           error: _salesError,
-          amountColor: const Color(0xFF067647),
+          amountColor: context.appColors.success,
         ),
       ],
     );

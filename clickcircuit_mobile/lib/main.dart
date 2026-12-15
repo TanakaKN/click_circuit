@@ -5,7 +5,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:workmanager/workmanager.dart';
 
+import 'app_theme.dart';
 import 'services/app_error_handler.dart';
+import 'services/appearance_controller.dart';
 import 'services/local_auth_service.dart';
 import 'services/offline_store.dart';
 import 'screens/login_screen.dart';
@@ -20,7 +22,7 @@ void syncTaskDispatcher() {
       DartPluginRegistrant.ensureInitialized();
       await TransactionSyncService.runBackgroundSync();
       if (TransactionSyncService.lastError != null) {
-        debugPrint('ClickCircuit background sync: an event remains pending.');
+        debugPrint('DewLitePOS background sync: an event remains pending.');
         return true;
       }
       return true;
@@ -39,6 +41,7 @@ class _PrinterLifecycleObserver with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      unawaited(lockPortraitOrientation());
       unawaited(PrinterService.reconnectOnResume());
     }
   }
@@ -46,6 +49,7 @@ class _PrinterLifecycleObserver with WidgetsBindingObserver {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await lockPortraitOrientation();
   WidgetsBinding.instance.addObserver(_PrinterLifecycleObserver());
   ErrorWidget.builder = (_) => const Material(
     child: Center(
@@ -112,62 +116,30 @@ Future<void> main() async {
 class ClickCircuitApp extends StatelessWidget {
   final bool localStorageUnavailable;
 
-  const ClickCircuitApp({super.key, this.localStorageUnavailable = false});
+  final AppearanceController? appearanceController;
+
+  const ClickCircuitApp({
+    super.key,
+    this.localStorageUnavailable = false,
+    this.appearanceController,
+  });
+
+  AppearanceController get appearance =>
+      appearanceController ?? AppearanceController.instance;
 
   @override
   Widget build(BuildContext context) {
-    const primaryBlue = Color(0xFF315A88);
-    const accentOrange = Color(0xFFCF7B32);
-    const ink = Color(0xFF172033);
-    const surfaceBorder = Color(0xFFE4E8EF);
-
-    return MaterialApp(
-      title: 'DewlitePOS',
-      debugShowCheckedModeBanner: false,
-      builder: (context, child) {
-        final mediaQuery = MediaQuery.of(context);
-        return MediaQuery(
-          data: mediaQuery.copyWith(textScaler: TextScaler.noScaling),
-          child: child ?? const SizedBox.shrink(),
-        );
-      },
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: primaryBlue,
-          primary: primaryBlue,
-          secondary: accentOrange,
-        ),
-        scaffoldBackgroundColor: const Color(0xFFF6F7F9),
-        cardTheme: CardThemeData(
-          color: Colors.white,
-          elevation: 0,
-          margin: EdgeInsets.zero,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: const BorderSide(color: surfaceBorder),
-          ),
-        ),
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: Colors.white,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: const BorderSide(color: surfaceBorder),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: const BorderSide(color: surfaceBorder),
-          ),
-        ),
-        appBarTheme: const AppBarTheme(
-          backgroundColor: Colors.white,
-          foregroundColor: ink,
-          elevation: 0,
-          centerTitle: false,
-        ),
+    return ListenableBuilder(
+      listenable: appearance,
+      builder: (context, _) => MaterialApp(
+        title: 'DewLitePOS',
+        debugShowCheckedModeBanner: false,
+        builder: applyTextScalePolicy,
+        theme: buildAppTheme(),
+        darkTheme: buildAppDarkTheme(),
+        themeMode: appearance.mode,
+        home: LoginScreen(localStorageUnavailable: localStorageUnavailable),
       ),
-      home: LoginScreen(localStorageUnavailable: localStorageUnavailable),
     );
   }
 }

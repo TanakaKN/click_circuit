@@ -64,6 +64,15 @@ class ReceiptDispatcher {
   }
 }
 
+const String receiptBrandName = 'DewLitePOS';
+const String receiptPoweredBy = 'Powered by $receiptBrandName';
+
+/// The header already prints "DewLitePOS" when no business name is
+/// configured, so the footer credit is only added for custom business names.
+bool receiptShowsPoweredBy(Map<String, String> config) =>
+    config['business_name']?.isNotEmpty == true &&
+    config['business_name'] != receiptBrandName;
+
 class PrinterService {
   PrinterService._();
 
@@ -258,7 +267,7 @@ class PrinterService {
     ticket.text(
       config['business_name']?.isNotEmpty == true
           ? config['business_name']!
-          : 'CLICKCIRCUIT',
+          : receiptBrandName,
       align: PrintAlign.center,
       style: const PrintTextStyle(bold: true),
     );
@@ -285,6 +294,9 @@ class PrinterService {
           : 'Thank you for shopping with us!',
       align: PrintAlign.center,
     );
+    if (receiptShowsPoweredBy(config)) {
+      ticket.text(receiptPoweredBy, align: PrintAlign.center);
+    }
     ticket.feed(2);
     ticket.cut();
   }
@@ -293,7 +305,7 @@ class PrinterService {
     await connect(device);
     final ticket = await Ticket.create(PaperSize.mm58);
     ticket.text(
-      'CLICKCIRCUIT',
+      receiptBrandName,
       align: PrintAlign.center,
       style: const PrintTextStyle(bold: true),
       linesAfter: 1,

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app_colors.dart';
 import '../services/app_error_handler.dart';
 import '../services/platform_admin_api.dart';
 import '../services/transaction_sync_service.dart';
@@ -22,8 +23,8 @@ class ProductManagementScreen extends StatefulWidget {
 }
 
 class _ProductManagementScreenState extends State<ProductManagementScreen> {
-  static const Color primaryBlue = Color(0xFF155EEF);
-  static const Color darkText = Color(0xFF172033);
+  Color get primaryBlue => context.appColors.primary;
+  Color get darkText => context.appColors.ink;
 
   late final String _token;
 
@@ -209,7 +210,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Could not load branch stock: $_stockError'),
-          backgroundColor: const Color(0xFFB42318),
+          backgroundColor: Color(0xFFB42318),
         ),
       );
       return;
@@ -251,8 +252,8 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
                     '$stockError',
         ),
         backgroundColor: stockError == null || stockError.isEmpty
-            ? const Color(0xFF067647)
-            : const Color(0xFFB42318),
+            ? context.appColors.success
+            : context.appColors.danger,
       ),
     );
   }
@@ -331,7 +332,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
       _pendingStockAdjustmentEventId = null;
       _pendingStockAdjustmentPayload = null;
       messenger.showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text('Branch stock quantity updated successfully.'),
           backgroundColor: Color(0xFF067647),
         ),
@@ -366,7 +367,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
                 'recording another one.\n'
                 '${ClickCircuitErrorHandler.message(queueError)}',
               ),
-              backgroundColor: const Color(0xFFB42318),
+              backgroundColor: Color(0xFFB42318),
             ),
           );
           return;
@@ -374,7 +375,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
         if (!mounted) return;
         if (queuedOffline) {
           messenger.showSnackBar(
-            const SnackBar(
+            SnackBar(
               content: Text('Stock adjustment saved offline and pending sync.'),
               backgroundColor: Color(0xFFB54708),
             ),
@@ -392,7 +393,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
                   ? ClickCircuitErrorHandler.transactionUnknownMessage
                   : ClickCircuitErrorHandler.message(error),
             ),
-            backgroundColor: const Color(0xFFB42318),
+            backgroundColor: Color(0xFFB42318),
           ),
         );
       }
@@ -424,7 +425,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
           ),
           FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFFB42318),
+              backgroundColor: Color(0xFFB42318),
             ),
             onPressed: () => Navigator.of(dialogContext).pop(true),
             child: const Text('Deactivate'),
@@ -448,7 +449,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
       if (!mounted) return;
 
       messenger.showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text('Product deactivated successfully.'),
           backgroundColor: Color(0xFF067647),
         ),
@@ -462,7 +463,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
       messenger.showSnackBar(
         SnackBar(
           content: Text(ClickCircuitErrorHandler.message(e)),
-          backgroundColor: const Color(0xFFB42318),
+          backgroundColor: Color(0xFFB42318),
         ),
       );
     } finally {
@@ -481,11 +482,11 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
 
     return Card(
       elevation: 0,
-      color: Colors.white,
+      color: context.appColors.surface,
       margin: const EdgeInsets.only(bottom: 12),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: Colors.grey.shade200),
+        side: BorderSide(color: context.appColors.border),
       ),
       child: Padding(
         padding: const EdgeInsets.all(15),
@@ -499,10 +500,10 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
                   width: 46,
                   height: 46,
                   decoration: BoxDecoration(
-                    color: const Color(0xFFEAF0FF),
+                    color: context.appColors.blueTint,
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Icon(
+                  child: Icon(
                     Icons.inventory_2_outlined,
                     color: primaryBlue,
                     size: 25,
@@ -515,7 +516,9 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
                     children: [
                       Text(
                         name,
-                        style: const TextStyle(
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
                           color: darkText,
                           fontWeight: FontWeight.bold,
                           fontSize: 16,
@@ -524,8 +527,8 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
                       const SizedBox(height: 4),
                       Text(
                         'SKU: $sku',
-                        style: const TextStyle(
-                          color: Color(0xFF667085),
+                        style: TextStyle(
+                          color: context.appColors.muted,
                           fontSize: 12,
                         ),
                       ),
@@ -533,8 +536,8 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
                         const SizedBox(height: 3),
                         Text(
                           'Barcode: $barcode',
-                          style: const TextStyle(
-                            color: Color(0xFF667085),
+                          style: TextStyle(
+                            color: context.appColors.muted,
                             fontSize: 12,
                           ),
                         ),
@@ -547,7 +550,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
                             vertical: 4,
                           ),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFF2F4F7),
+                            color: context.appColors.surfaceAlt,
                             borderRadius: BorderRadius.circular(20),
                           ),
                           child: Text(
@@ -562,7 +565,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
                 const SizedBox(width: 8),
                 Text(
                   '\$$price',
-                  style: const TextStyle(
+                  style: TextStyle(
                     color: primaryBlue,
                     fontWeight: FontWeight.bold,
                     fontSize: 16,
@@ -572,18 +575,18 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
             ),
             const Divider(height: 24),
             if (_branches.isEmpty)
-              const Text(
+              Text(
                 'Branch stock: no active branches found.',
-                style: TextStyle(color: Color(0xFF667085), fontSize: 12),
+                style: TextStyle(color: context.appColors.muted, fontSize: 12),
               )
             else
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
+                  Text(
                     'Stock by branch',
                     style: TextStyle(
-                      color: Color(0xFF475467),
+                      color: context.appColors.muted,
                       fontWeight: FontWeight.w600,
                       fontSize: 12,
                     ),
@@ -604,8 +607,8 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
                           Expanded(
                             child: Text(
                               branchName,
-                              style: const TextStyle(
-                                color: Color(0xFF667085),
+                              style: TextStyle(
+                                color: context.appColors.muted,
                                 fontSize: 12,
                               ),
                               overflow: TextOverflow.ellipsis,
@@ -613,7 +616,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
                           ),
                           Text(
                             ClickCircuitFormatters.stock(quantity),
-                            style: const TextStyle(
+                            style: TextStyle(
                               color: darkText,
                               fontWeight: FontWeight.w600,
                               fontSize: 12,
@@ -643,42 +646,22 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
                   }),
                 ],
               ),
-            Row(
-              children: [
-                const Spacer(),
-                TextButton.icon(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => ProductStockHistoryScreen(
-                        token: _token,
-                        productId: product['id'].toString(),
-                        productName: name,
-                      ),
-                    ),
+            _ProductCardActions(
+              onStockHistory: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => ProductStockHistoryScreen(
+                    token: _token,
+                    productId: product['id'].toString(),
+                    productName: name,
                   ),
-                  icon: const Icon(Icons.history, size: 18),
-                  label: const Text('Stock history'),
                 ),
-                const SizedBox(width: 6),
-                TextButton.icon(
-                  onPressed: _deactivating || _adjustingStock
-                      ? null
-                      : () => _showProductDialog(product: product),
-                  icon: const Icon(Icons.edit_outlined, size: 18),
-                  label: const Text('Edit'),
-                ),
-                const SizedBox(width: 6),
-                TextButton.icon(
-                  style: TextButton.styleFrom(
-                    foregroundColor: const Color(0xFFB42318),
-                  ),
-                  onPressed: _deactivating || _adjustingStock
-                      ? null
-                      : () => _deactivateProduct(product),
-                  icon: const Icon(Icons.archive_outlined, size: 18),
-                  label: const Text('Deactivate'),
-                ),
-              ],
+              ),
+              onEdit: _deactivating || _adjustingStock
+                  ? null
+                  : () => _showProductDialog(product: product),
+              onDeactivate: _deactivating || _adjustingStock
+                  ? null
+                  : () => _deactivateProduct(product),
             ),
           ],
         ),
@@ -698,10 +681,10 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(
+              Icon(
                 Icons.cloud_off_outlined,
                 size: 46,
-                color: Color(0xFFB42318),
+                color: context.appColors.danger,
               ),
               const SizedBox(height: 12),
               const Text(
@@ -737,42 +720,51 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
         children: [
           Card(
             elevation: 0,
-            color: const Color(0xFFEAF0FF),
+            color: context.appColors.blueTint,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(14),
             ),
             child: Padding(
               padding: const EdgeInsets.all(16),
-              child: Row(
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                runSpacing: 12,
+                spacing: 12,
                 children: [
-                  const Icon(
-                    Icons.inventory_2_outlined,
-                    color: primaryBlue,
-                    size: 30,
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Active products',
-                          style: TextStyle(
-                            color: Color(0xFF475467),
-                            fontSize: 13,
-                          ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.inventory_2_outlined,
+                        color: primaryBlue,
+                        size: 30,
+                      ),
+                      const SizedBox(width: 12),
+                      Flexible(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Active products',
+                              style: TextStyle(
+                                color: context.appColors.muted,
+                                fontSize: 13,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              '${_products.length}',
+                              style: TextStyle(
+                                color: darkText,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 25,
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 4),
-                        Text(
-                          '${_products.length}',
-                          style: const TextStyle(
-                            color: darkText,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 25,
-                          ),
-                        ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                   FilledButton.icon(
                     onPressed: _deactivating || _adjustingStock
@@ -812,15 +804,15 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
                             children: [
                               Text(
                                 item.$1,
-                                style: const TextStyle(
-                                  color: Color(0xFF475467),
+                                style: TextStyle(
+                                  color: context.appColors.muted,
                                   fontSize: 12,
                                 ),
                               ),
                               const SizedBox(height: 6),
                               Text(
                                 _stockValue(item.$2),
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontWeight: FontWeight.bold,
                                   color: darkText,
                                 ),
@@ -839,7 +831,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
               padding: const EdgeInsets.only(top: 8),
               child: Text(
                 'Stock values unavailable: $_valuationError',
-                style: const TextStyle(color: Color(0xFFB42318)),
+                style: TextStyle(color: context.appColors.danger),
               ),
             )
           else if (!_valuationLoading &&
@@ -854,14 +846,14 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
             const SizedBox(height: 10),
             Text(
               'Refresh warning: $_error',
-              style: const TextStyle(color: Color(0xFFB42318)),
+              style: TextStyle(color: context.appColors.danger),
             ),
           ],
           if (_stockError != null) ...[
             const SizedBox(height: 8),
             Text(
               'Stock/branch warning: $_stockError',
-              style: const TextStyle(color: Color(0xFFB42318)),
+              style: TextStyle(color: context.appColors.danger),
             ),
           ],
           const SizedBox(height: 18),
@@ -882,14 +874,14 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
           ),
           const SizedBox(height: 12),
           if (_products.isEmpty)
-            const Padding(
+            Padding(
               padding: EdgeInsets.symmetric(vertical: 50),
               child: Column(
                 children: [
                   Icon(
                     Icons.inventory_2_outlined,
                     size: 48,
-                    color: Colors.grey,
+                    color: context.appColors.muted,
                   ),
                   SizedBox(height: 12),
                   Text(
@@ -900,7 +892,7 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
                   Text(
                     'Select Add product to create your first product.',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.grey),
+                    style: TextStyle(color: context.appColors.muted),
                   ),
                 ],
               ),
@@ -940,6 +932,48 @@ class _ProductManagementScreenState extends State<ProductManagementScreen> {
         ],
       ),
       body: _buildBody(),
+    );
+  }
+}
+
+/// Product card actions. A [Wrap] lets the buttons flow onto a second line on
+/// narrow screens or large text instead of overflowing a fixed-width [Row].
+class _ProductCardActions extends StatelessWidget {
+  final VoidCallback onStockHistory;
+  final VoidCallback? onEdit;
+  final VoidCallback? onDeactivate;
+
+  const _ProductCardActions({
+    required this.onStockHistory,
+    required this.onEdit,
+    required this.onDeactivate,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 6,
+      runSpacing: 4,
+      children: [
+        TextButton.icon(
+          onPressed: onStockHistory,
+          icon: const Icon(Icons.history, size: 18),
+          label: const Text('Stock history'),
+        ),
+        TextButton.icon(
+          onPressed: onEdit,
+          icon: const Icon(Icons.edit_outlined, size: 18),
+          label: const Text('Edit'),
+        ),
+        TextButton.icon(
+          style: TextButton.styleFrom(foregroundColor: context.appColors.danger),
+          onPressed: onDeactivate,
+          icon: const Icon(Icons.archive_outlined, size: 18),
+          label: const Text('Deactivate'),
+        ),
+      ],
     );
   }
 }
@@ -1488,13 +1522,13 @@ class _ProductFormDialogState extends State<_ProductFormDialog> {
                     ),
                   ] else ...[
                     const SizedBox(height: 12),
-                    const Align(
+                    Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
                         'Stock quantities are managed separately by branch. '
                         'Editing product details will not change stock.',
                         style: TextStyle(
-                          color: Color(0xFF667085),
+                          color: context.appColors.muted,
                           fontSize: 12,
                         ),
                       ),
@@ -1518,8 +1552,8 @@ class _ProductFormDialogState extends State<_ProductFormDialog> {
                             alignment: Alignment.centerLeft,
                             child: Text(
                               _formError!,
-                              style: const TextStyle(
-                                color: Color(0xFFB42318),
+                              style: TextStyle(
+                                color: context.appColors.danger,
                                 fontSize: 12,
                               ),
                             ),

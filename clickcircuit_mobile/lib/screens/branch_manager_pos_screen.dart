@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
+import '../app_colors.dart';
 import '../services/app_error_handler.dart';
 import '../services/branch_manager_pos_catalogue.dart';
 import '../services/local_auth_service.dart';
@@ -19,12 +20,17 @@ class BranchManagerPosScreen extends StatefulWidget {
   final String branchName;
   final bool showStockQuantity;
 
+  /// Replaces the network/offline catalogue loader in widget tests.
+  @visibleForTesting
+  final Future<List<PosCatalogueItem>> Function()? catalogueLoader;
+
   const BranchManagerPosScreen({
     super.key,
     required this.token,
     required this.branchId,
     this.branchName = 'Branch',
     this.showStockQuantity = true,
+    this.catalogueLoader,
   });
 
   @override
@@ -228,10 +234,12 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
     }
 
     try {
-      final catalogue = await BranchManagerPosCatalogue.load(
-        token: widget.token,
-        branchId: widget.branchId,
-      );
+      final catalogue =
+          await (widget.catalogueLoader?.call() ??
+              BranchManagerPosCatalogue.load(
+                token: widget.token,
+                branchId: widget.branchId,
+              ));
 
       if (!mounted) return;
 
@@ -425,9 +433,9 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
                         : 'Settled',
                     style: TextStyle(
                       color: balance > 0
-                          ? const Color(0xFFB42318)
+                          ? context.appColors.danger
                           : balance < 0
-                          ? const Color(0xFF067647)
+                          ? context.appColors.success
                           : null,
                     ),
                   ),
@@ -1004,9 +1012,9 @@ class _BranchManagerPosScreenState extends State<BranchManagerPosScreen> {
                                 : 'Settled',
                             style: TextStyle(
                               color: balance > 0
-                                  ? const Color(0xFFB42318)
+                                  ? context.appColors.danger
                                   : balance < 0
-                                  ? const Color(0xFF067647)
+                                  ? context.appColors.success
                                   : null,
                             ),
                           );

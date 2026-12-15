@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../app_colors.dart';
 import '../services/app_error_handler.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:unified_esc_pos_printer/unified_esc_pos_printer.dart';
@@ -16,10 +17,10 @@ class PrinterSettingsScreen extends StatefulWidget {
 }
 
 class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
-  static const _ink = Color(0xFF172033);
-  static const _blue = Color(0xFF155EEF);
-  static const _green = Color(0xFF067647);
-  static const _red = Color(0xFFB42318);
+  Color get _ink => context.appColors.ink;
+  Color get _blue => context.appColors.primary;
+  Color get _green => context.appColors.success;
+  Color get _red => context.appColors.danger;
 
   bool _scanning = false;
   bool _busy = false;
@@ -237,10 +238,10 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF5F7FB),
+      backgroundColor: context.appColors.background,
       appBar: AppBar(
         title: const Text('Bluetooth printer'),
-        backgroundColor: Colors.white,
+        backgroundColor: context.appColors.surface,
         foregroundColor: _ink,
       ),
       body: AnimatedBuilder(
@@ -333,7 +334,7 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
                             IconButton(
                               tooltip: 'Delete printer',
                               onPressed: _busy ? null : () => _delete(printer),
-                              icon: const Icon(
+                              icon: Icon(
                                 Icons.delete_outline,
                                 color: _red,
                               ),
@@ -381,7 +382,7 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
                 ),
                 if (_error != null) ...[
                   const SizedBox(height: 12),
-                  Text(_error!, style: const TextStyle(color: _red)),
+                  Text(_error!, style: TextStyle(color: _red)),
                   if (_error!.contains('settings'))
                     Align(
                       alignment: Alignment.centerLeft,
@@ -394,7 +395,7 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
                 ],
                 if (_devices.isNotEmpty) ...[
                   const SizedBox(height: 20),
-                  const Text(
+                  Text(
                     'Available printers',
                     style: TextStyle(
                       color: _ink,
@@ -421,7 +422,7 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
                         title: Text(device.name),
                         subtitle: Text(_connectionLabel(device)),
                         trailing: selected
-                            ? const Icon(Icons.check_circle, color: _green)
+                            ? Icon(Icons.check_circle, color: _green)
                             : IconButton(
                                 tooltip: 'Connect printer',
                                 onPressed: _busy

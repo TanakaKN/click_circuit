@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app_colors.dart';
 import '../services/app_error_handler.dart';
 import '../services/daily_cash_accounts_api.dart';
 import '../utils/clickcircuit_formatters.dart';
@@ -335,7 +336,7 @@ class _TellerCashAccountDetailState extends State<_TellerCashAccountDetail> {
     VoidCallback? onTap,
   }) {
     return Material(
-      color: Colors.white,
+      color: context.appColors.surface,
       borderRadius: BorderRadius.circular(12),
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
@@ -343,13 +344,13 @@ class _TellerCashAccountDetailState extends State<_TellerCashAccountDetail> {
         child: Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            border: Border.all(color: const Color(0xFFE7EBF3)),
+            border: Border.all(color: context.appColors.border),
             borderRadius: BorderRadius.circular(12),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(icon, color: const Color(0xFF155EEF)),
+              Icon(icon, color: context.appColors.primary),
               const Spacer(),
               Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
               const SizedBox(height: 4),
