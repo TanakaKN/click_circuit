@@ -276,13 +276,6 @@ void main() {
         if (request.url.path.contains('daily-repayments')) {
           return _json({'total_repayments': '0'});
         }
-        if (request.url.path.contains('cash-book')) {
-          return _json({
-            'cash_available_branches': [
-              {'status': 'tracked', 'counted_cash': '0.00'},
-            ],
-          });
-        }
         return _json({'creditors': []});
       }),
     );

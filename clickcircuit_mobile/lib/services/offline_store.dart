@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:isar_community/isar.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -56,6 +57,10 @@ class OfflineStore {
   static Isar? _instance;
   static Future<Isar>? _opening;
 
+  /// Widget tests set this to keep snapshots in memory (Isar needs native code).
+  @visibleForTesting
+  static Map<String, String>? testMemorySnapshots;
+
   static Future<Isar> get database async {
     if (_instance != null) return _instance!;
     final opening = _opening ??= _open();
@@ -86,6 +91,11 @@ class OfflineStore {
     String key,
     Map<String, dynamic> payload,
   ) async {
+    final memory = testMemorySnapshots;
+    if (memory != null) {
+      memory[key] = jsonEncode(payload);
+      return;
+    }
     final isar = await database;
     final snapshot = OfflineSnapshot()
       ..key = key
@@ -95,6 +105,15 @@ class OfflineStore {
   }
 
   static Future<Map<String, dynamic>?> readSnapshot(String key) async {
+    final memory = testMemorySnapshots;
+    if (memory != null) {
+      final stored = memory[key];
+      if (stored == null) return null;
+      final decoded = jsonDecode(stored);
+      return decoded is Map
+          ? decoded.map((key, value) => MapEntry(key.toString(), value))
+          : null;
+    }
     final isar = await database;
     final snapshot = await isar.offlineSnapshots
         .where()

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../app_colors.dart';
+import '../services/cash_book_api.dart';
 import '../services/daily_repayments_api.dart';
 import '../services/local_auth_service.dart';
 import '../services/offline_store.dart';
@@ -60,6 +61,11 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
   Map<String, dynamic>? _todayRepayments;
   String? _repaymentsError;
   String? _todaySalesError;
+  String? _cashCountBranchId;
+  int _cashCountRequest = 0;
+  Map<String, dynamic>? _cashCountPosition;
+  bool _cashCountLoading = true;
+  bool _cashCountFailed = false;
   String _syncInterval = 'instant';
   bool _syncSettingsSaving = false;
   bool _syncNowBusy = false;
@@ -140,7 +146,8 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
       _loadTodaySales();
       _loadTodayRepayments();
       _loadSyncSettings();
-      await _loadBranches();
+      await _loadBranches(refreshCashCount: false);
+      await _loadPhysicalCashCount();
     } catch (e) {
       final cached = await OfflineStore.readSnapshot('owner-dashboard');
       final cachedShops = cached?['shops'];
@@ -155,7 +162,8 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
           _loading = false;
           _error = null;
         });
-        await _loadBranches();
+        await _loadBranches(refreshCashCount: false);
+        await _loadPhysicalCashCount();
         return;
       }
       if (!mounted) return;
@@ -614,7 +622,197 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
         ),
       ),
     );
-    if (mounted) _loadTodaySales();
+    if (mounted) {
+      _loadTodaySales();
+      _loadPhysicalCashCount();
+    }
+  }
+
+  List<Map<String, dynamic>> get _activeBranches => _branches
+      .where(
+        (b) =>
+            b['status']?.toString().toLowerCase() == 'active' &&
+            (b['id']?.toString() ?? '').isNotEmpty,
+      )
+      .toList();
+
+  // Keeps the selection within the active branches, in the same state update
+  // as the branch list. Returns true when a different branch must be loaded.
+  bool _reconcileCashCountBranch() {
+    final active = _activeBranches;
+    if (active.any((b) => b['id'].toString() == _cashCountBranchId)) {
+      return false;
+    }
+    _cashCountRequest++;
+    _cashCountBranchId = active.isEmpty ? null : active.first['id'].toString();
+    _cashCountPosition = null;
+    _cashCountFailed = false;
+    _cashCountLoading = _cashCountBranchId != null;
+    return _cashCountBranchId != null;
+  }
+
+  // Reads the recorded count for exactly one branch; counts are never combined.
+  Future<void> _loadPhysicalCashCount({String? branchId}) async {
+    final active = _activeBranches;
+    var selected = branchId ?? _cashCountBranchId;
+    if (!active.any((b) => b['id'].toString() == selected)) {
+      selected = active.isEmpty ? null : active.first['id'].toString();
+    }
+    if (!mounted) return;
+    final request = ++_cashCountRequest;
+    setState(() {
+      _cashCountBranchId = selected;
+      _cashCountPosition = null;
+      _cashCountFailed = false;
+      _cashCountLoading = selected != null;
+    });
+    if (selected == null) return;
+    try {
+      final data = await CashBookApi.getBranch(
+        token: _token,
+        branchId: selected,
+      );
+      if (!mounted || request != _cashCountRequest) return;
+      final rows = data['cash_available_branches'];
+      final matches = rows is List
+          ? rows.whereType<Map>().where(
+              (row) => row['branch_id'] == null
+                  ? true
+                  : row['branch_id'].toString() == selected,
+            )
+          : const <Map>[];
+      setState(() {
+        _cashCountPosition = matches.length == 1
+            ? Map<String, dynamic>.from(matches.first)
+            : null;
+        _cashCountFailed = matches.length != 1;
+        _cashCountLoading = false;
+      });
+    } catch (_) {
+      if (!mounted || request != _cashCountRequest) return;
+      setState(() {
+        _cashCountFailed = true;
+        _cashCountLoading = false;
+      });
+    }
+  }
+
+  String _cashCountValue() {
+    if (_cashCountLoading) return 'Loading';
+    final position = _cashCountPosition;
+    if (_cashCountFailed || position == null) return 'Unavailable';
+    switch (position['status']) {
+      case 'tracked':
+        final counted = double.tryParse(
+          position['counted_cash']?.toString() ?? '',
+        );
+        return counted == null || !counted.isFinite
+            ? 'Unavailable'
+            : ClickCircuitFormatters.money(counted);
+      case 'not_counted':
+        return 'No count recorded';
+      default:
+        return 'Unavailable';
+    }
+  }
+
+  String? _cashCountTimestamp() {
+    final position = _cashCountPosition;
+    if (position == null || position['status'] != 'tracked') return null;
+    final raw =
+        position['last_cash_count_at'] ??
+        position['last_cash_count_server_accepted_at'];
+    final parsed = DateTime.tryParse(raw?.toString() ?? '')?.toLocal();
+    if (parsed == null) return null;
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(parsed.day)}/${two(parsed.month)}/${parsed.year} '
+        '${two(parsed.hour)}:${two(parsed.minute)}';
+  }
+
+  Widget _buildPhysicalCashCount() {
+    final active = _activeBranches;
+    final timestamp = _cashCountTimestamp();
+    return Card(
+      elevation: 0,
+      margin: EdgeInsets.zero,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: context.appColors.surface,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: context.appColors.border),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.savings_outlined, color: primaryBlue, size: 22),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Physical Cash Count',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: darkText,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Last recorded count from Cash Book',
+              style: TextStyle(fontSize: 11, color: context.appColors.muted),
+            ),
+            if (active.length > 1)
+              DropdownButton<String>(
+                isExpanded: true,
+                value: _cashCountBranchId,
+                items: [
+                  for (final branch in active)
+                    DropdownMenuItem(
+                      value: branch['id'].toString(),
+                      child: Text(
+                        branch['name']?.toString() ?? 'Branch',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (id) {
+                  if (id != null) _loadPhysicalCashCount(branchId: id);
+                },
+              )
+            else if (active.length == 1)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  active.first['name']?.toString() ?? 'Branch',
+                  style: TextStyle(fontSize: 12, color: darkText),
+                ),
+              ),
+            const SizedBox(height: 8),
+            Text(
+              _cashCountValue(),
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                color: darkText,
+              ),
+            ),
+            if (timestamp != null) ...[
+              const SizedBox(height: 3),
+              Text(
+                'Counted $timestamp',
+                style: TextStyle(fontSize: 11, color: context.appColors.muted),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _loadTodaySales() async {
@@ -656,7 +854,7 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
     }
   }
 
-  Future<void> _loadBranches() async {
+  Future<void> _loadBranches({bool refreshCashCount = true}) async {
     if (!mounted) return;
 
     setState(() {
@@ -683,16 +881,20 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
 
       if (!mounted) return;
 
+      var cashCountNeedsLoad = false;
       setState(() {
         _mainShop = rawShop is Map ? Map<String, dynamic>.from(rawShop) : null;
         _branches = branches;
         _branchLoading = false;
+        cashCountNeedsLoad = _reconcileCashCountBranch();
       });
+      if (cashCountNeedsLoad && refreshCashCount) _loadPhysicalCashCount();
     } catch (e) {
       final cached = await OfflineStore.readSnapshot('owner-branches');
       final cachedBranches = cached?['branches'];
       if (cached != null && cachedBranches is List) {
         if (!mounted) return;
+        var cashCountNeedsLoad = false;
         setState(() {
           _mainShop = cached['shop'] is Map
               ? Map<String, dynamic>.from(cached['shop'] as Map)
@@ -703,7 +905,9 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
               .toList();
           _branchLoading = false;
           _branchError = 'Showing saved branch information';
+          cashCountNeedsLoad = _reconcileCashCountBranch();
         });
+        if (cashCountNeedsLoad && refreshCashCount) _loadPhysicalCashCount();
         return;
       }
       if (!mounted) return;
@@ -1830,6 +2034,8 @@ class _ShopOwnerDashboardState extends State<ShopOwnerDashboard> {
             );
           },
         ),
+        const SizedBox(height: 12),
+        _buildPhysicalCashCount(),
         const SizedBox(height: 8),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
