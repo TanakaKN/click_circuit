@@ -472,7 +472,10 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
                     const SizedBox(height: 8),
                     Text(
                       'This adjustment will be recorded in the creditor history.',
-                      style: TextStyle(fontSize: 12, color: context.appColors.muted),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: context.appColors.muted,
+                      ),
                     ),
                   ],
                 ),
@@ -844,7 +847,10 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
         children: [
           SizedBox(
             width: 135,
-            child: Text(label, style: TextStyle(color: context.appColors.muted)),
+            child: Text(
+              label,
+              style: TextStyle(color: context.appColors.muted),
+            ),
           ),
           Expanded(
             child: Text(
@@ -876,7 +882,10 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
                 children: [
                   Text(
                     title,
-                    style: TextStyle(color: context.appColors.muted, fontSize: 12),
+                    style: TextStyle(
+                      color: context.appColors.muted,
+                      fontSize: 12,
+                    ),
                   ),
                   const SizedBox(height: 5),
                   Text(
@@ -1379,7 +1388,11 @@ class _CreditorDetailsScreenState extends State<CreditorDetailsScreen> {
                 padding: const EdgeInsets.all(24),
                 child: Column(
                   children: [
-                    Icon(Icons.history, size: 38, color: context.appColors.border),
+                    Icon(
+                      Icons.history,
+                      size: 38,
+                      color: context.appColors.border,
+                    ),
                     const SizedBox(height: 8),
                     const Text(
                       'No transactions or payments recorded yet.',
